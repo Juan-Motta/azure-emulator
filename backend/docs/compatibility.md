@@ -39,11 +39,15 @@ python -B tests/resource_bench.py --service blob --iterations 100 --output json
 
 The [platform workflow](../../.github/workflows/platforms.yml) runs these checks independently on each OS, manually or on pushes to `main` except Markdown-only changes. It tests startup, fixtures, isolation, the portal, HTTPS and AMQP listeners, three Storage REST contracts and the Blob resource probe. It does not run the 24 SDK cases or compare performance between hosts.
 
-| Platform | Native evidence for phase 7 |
-|---|---|
-| macOS arm64 | 64 Rust tests, 41 Python tests, three REST checks and the Blob resource probe passed locally. |
-| Linux | 13 runner tests passed in an offline Python 3.13 container. The native Rust build and emulator checks are pending. |
-| Windows | Native run pending. Simulated command, pipe and counter tests do not verify Windows process handling or SQLite file locks. |
+Phase 7 closed on [GitHub Actions run 52566821215](https://github.com/Juan-Motta/azure-emulator/actions/runs/52566821215) at `a5f82f2`. All three jobs passed the release build, both cleanup regressions, all three REST checks and the 100-operation Blob probe.
+
+| Platform | Rust passed | Python passed | Python skipped |
+|---|---:|---:|---:|
+| macOS arm64 | 64 | 41 | 0 |
+| Ubuntu x86_64 | 64 | 41 | 0 |
+| Windows Server 2025 | 63 | 29 | 12 |
+
+The Windows skips are Unix-specific checks. One Unix-only Rust test is excluded at compile time on Windows.
 
 The matrix already runs both cleanup regressions. To isolate a failure, run these after selecting the release binary:
 
