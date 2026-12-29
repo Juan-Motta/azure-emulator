@@ -1,6 +1,11 @@
 name: Native platform checks
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
 
 permissions:
   contents: read

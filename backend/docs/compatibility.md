@@ -37,7 +37,7 @@ python -B tests/compatibility.py --quick --output json
 python -B tests/resource_bench.py --service blob --iterations 100 --output json
 ```
 
-The [manual workflow](../../.github/workflows/platforms.yml) runs these checks independently on each OS. It tests startup, fixtures, isolation, the portal, HTTPS and AMQP listeners, three Storage REST contracts and the Blob resource probe. It does not run the 24 SDK cases or compare performance between hosts.
+The [platform workflow](../../.github/workflows/platforms.yml) runs these checks independently on each OS, manually or on pushes to `main` except Markdown-only changes. It tests startup, fixtures, isolation, the portal, HTTPS and AMQP listeners, three Storage REST contracts and the Blob resource probe. It does not run the 24 SDK cases or compare performance between hosts.
 
 | Platform | Native evidence for phase 7 |
 |---|---|
