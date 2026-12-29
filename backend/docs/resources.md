@@ -1,5 +1,7 @@
 # Local resource measurements · v0.9 phase 6
 
+The table below preserves the phase 6 baseline. See [phase 8 measurements](v0.9.md#resource-measurements) for the 0.9.0 release build.
+
 Run [resource_bench.py](../tests/resource_bench.py) from `backend/` with Python 3.11+ (without `-O`). See [native platform checks](compatibility.md#native-platform-checks-phase-7) for macOS, Linux and Windows setup and verification status. The probe starts a fresh process per workload on dynamic loopback ports, without the portal. It neither installs packages nor changes the emulator.
 
 ```sh

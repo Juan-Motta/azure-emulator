@@ -1,5 +1,7 @@
 # Compatibility runner · v0.9
 
+See the [phase 8 validation report](v0.9.md) for the exact package versions and results against azemu 0.9.0.
+
 For phase 6, run the separate [resource probe](resources.md). Compatibility check durations include client startup and are not server benchmarks.
 
 [compatibility.py](../tests/compatibility.py) runs 24 SDK checks sequentially: eight services in Python, JavaScript and .NET. It uses the Python standard library and does not install packages or build azemu. It is a development tool, not part of the Rust executable.
@@ -215,7 +217,7 @@ Exit code 0 means all selected checks passed. Code 1 means at least one failed o
 
 ## Cleanup and cancellation
 
-Each probe receives a private temporary directory through `TMPDIR`, `TEMP` and `TMP`. The runner removes it when the probe finishes, fails or times out. On Unix, timeout and cancellation stop the probe's process group, including the emulator. Other platforms manage only the direct child. Detached processes and files written outside the temporary directory are not covered.
+Each probe receives a private temporary directory through `TMPDIR`, `TEMP` and `TMP`. The runner removes it when the probe finishes, fails or times out. Timeout and cancellation target the Unix process group or the Windows process tree, with the [Windows fallback described above](#native-platform-checks-phase-7). Detached processes and files written outside the temporary directory are not covered.
 
 Ctrl+C (exit 130) and SIGTERM (exit 143 on Unix) abort the run without a final report. A timeout or launch failure affects only that row: the runner continues and emits the complete report.
 
