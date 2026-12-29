@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "serviceBus": {
+    "queues": {
+      "orders": ["order-1", "order-2"],
+      "returns": []
+    },
+    "topics": {
+      "events": {
+        "subscriptions": ["billing", "audit"],
+        "messages": ["order-created"]
+      }
+    }
+  }
+}

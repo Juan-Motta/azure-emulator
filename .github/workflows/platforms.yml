@@ -1,0 +1,36 @@
+name: Native platform checks
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      AZEMU_BIN: ${{ github.workspace }}/backend/target/release/azemu${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: rustup default stable
+      - run: openssl version
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - run: python -B tests/compatibility_test.py
+      - run: python -B tests/ephemeral.py
+      - run: python -B tests/resource_bench_test.py
+      - run: python -B tests/compatibility.py --quick --output json
+      - run: python -B tests/resource_bench.py --service blob --iterations 100 --output json

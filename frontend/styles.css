@@ -1,0 +1,258 @@
+/* Hallmark · shape: app screen · scope: app · custom Azure-inspired storage explorer */
+/* Critique: keep resource names and commands visible at compact widths. */
+/* Waive 7b, 24b: white data surfaces and compact control spacing match the requested Azure-style shell. */
+:root {
+  color-scheme: light dark;
+  --brand: #006cc6;
+  --blue: light-dark(#0065b3, #78c4ff);
+  --deep: light-dark(#004987, #bde2ff);
+  --text: light-dark(#18283c, #edf4fc);
+  --sub: light-dark(#50627a, #b0c0d3);
+  --paper: light-dark(#fff, #192330);
+  --nav: light-dark(#f6f9fd, #202d3e);
+  --canvas: light-dark(#f1f5fa, #101822);
+  --rule: light-dark(#dde5ef, #334457);
+  --field: light-dark(#75869b, #8499b2);
+  --hover: light-dark(#eff6fe, #26384c);
+  --selected: light-dark(#deeeff, #163f65);
+  --danger: light-dark(#b42318, #ff9e96);
+  --scrim: light-dark(#0b23453d, #02081594);
+  --shade: light-dark(#153c6712, #0003);
+  --top: light-dark(#006bc1, #063e70);
+  --white: #fff;
+  --radius: 8px;
+  --panel: 15px;
+  --sans: "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box }
+html, body { margin: 0; overflow-x: clip }
+body { font: 14px/1.5 var(--sans); color: var(--text); background: var(--canvas); accent-color: var(--blue) }
+[hidden] { display: none !important }
+button, input, select, textarea { font: inherit; color: inherit; min-width: 0 }
+button, header, .local, .account, .title, .tools, footer, .panel, .pair, #crumbs, #filter { display: flex; align-items: center; gap: 8px }
+button { padding: 6px 10px; min-height: 36px; border: 0; border-radius: var(--radius); background: transparent; cursor: pointer; justify-content: center; font-weight: 500 }
+button:hover:not(:disabled) { background: var(--hover) }
+button:active:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor }
+button:disabled { color: var(--sub); opacity: .58; cursor: default }
+:focus-visible { outline: 2px solid var(--deep); outline-offset: 2px }
+.icon, .glyph { width: 18px; height: 18px; flex: none }
+.icon { fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linejoin: round; stroke-linecap: round }
+.glyph { width: 21px; height: 21px }
+header {
+  min-height: 56px; color: var(--white); padding: 0 22px; gap: 8px;
+  background: var(--top);
+}
+header strong { font-size: 20px; font-weight: 650; letter-spacing: -.5px }
+.product { margin-left: 10px; border-left: 1px solid #ffffff70; padding-left: 18px; font-size: 15px }
+.local { margin-left: auto; font-size: 13px; margin-right: 10px }
+.preference { display: flex; align-items: center; position: relative; font-size: 13px }
+.preference .icon { position: absolute; left: 9px; pointer-events: none }
+.preference select {
+  appearance: none; padding: 6px 24px 6px 33px; border: 0; min-height: 36px;
+  color: inherit; background: transparent; cursor: pointer;
+}
+.preference option { color: var(--text); background: var(--paper) }
+.preference::after {
+  content: ""; position: absolute; right: 10px; top: 14px; pointer-events: none;
+  width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+#connections { background: #ffffff18; border: 1px solid #ffffff50; font-size: 13px }
+header button:hover:not(:disabled), .preference select:hover, #connections:hover { background: #ffffff30 }
+header :focus-visible { outline-color: var(--white) }
+#menu { display: none }
+.shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: calc(100dvh - 56px) }
+aside { background: var(--paper); border-right: 1px solid var(--rule); display: flex; flex-direction: column; padding: 0 14px }
+.account { gap: 12px; padding: 22px 6px; border-bottom: 1px solid var(--rule); margin-bottom: 18px }
+.account .glyph { width: 40px; height: 40px; padding: 7px; border-radius: 11px; background: var(--hover) }
+small { color: var(--sub); display: block; font-size: 12px }
+b, h1, h2, th { font-weight: 600 }
+aside nav { display: grid; gap: 4px; grid-template-columns: minmax(0,1fr) }
+aside button { width: 100%; justify-content: start; padding: 10px 13px; gap: 12px }
+aside [aria-current=page] { background: var(--selected); font-weight: 600; color: var(--deep) }
+#tree:empty { display: none }
+#tree { max-height: 38dvh; overflow: auto; margin: 0 0 6px 28px }
+#tree button { padding: 5px 8px; overflow-wrap: anywhere; text-align: left; font-size: 13px }
+#tree .glyph { width: 16px }
+#tree .current { color: var(--blue); font-weight: 600; background: var(--hover) }
+#endpoints { margin-top: auto; border-top: 1px solid var(--rule); padding: 18px 6px }
+#endpoints h2 { font-size: 13px; margin: 0 6px 8px }
+#endpoints button { font-size: 13px; padding: 6px; gap: 9px; color: var(--sub) }
+#endpoints button span { margin-left: auto; font: 12px var(--mono); padding-right: 4px }
+#endpoints .icon { width: 15px; color: var(--blue) }
+main { min-width: 0; padding: 16px 28px 24px; width: 100%; max-width: 1660px; margin: 0 auto; display: flex; flex-direction: column }
+#crumbs { font-size: 13px; color: var(--sub); flex-wrap: wrap; min-height: 32px }
+#crumbs button, .link { color: var(--blue); padding: 3px 0; min-height: 26px; font-weight: 400; overflow-wrap: anywhere }
+#crumbs button:hover:not(:disabled), .link:hover:not(:disabled) { text-decoration: underline; background: transparent }
+.title { gap: 12px; margin: 8px 0 19px }
+.title .glyph { width: 34px; height: 34px }
+h1, h2, p, dd { margin: 0; overflow-wrap: anywhere; min-width: 0 }
+h1 { font-size: 26px; letter-spacing: -.65px }
+h2 { font-size: 19px }
+.workspace {
+  flex: 1; display: flex; flex-direction: column; min-width: 0;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: var(--panel);
+  box-shadow: 0 2px 5px var(--shade);
+}
+.tools { padding: 15px 18px; flex-wrap: wrap; border-bottom: 1px solid var(--rule) }
+.primary, .danger { background: var(--brand); color: var(--white); padding-inline: 14px; font-weight: 600 }
+.primary:hover:not(:disabled) { background: #0057a6 }
+.danger { background: #be3025 }
+.danger:hover:not(:disabled) { background: #99241a }
+.tools button:not(.primary) .icon, .actions .icon { color: var(--blue) }
+#peek-note { color: var(--sub); padding: 10px 18px; font-size: 13px }
+input, select, textarea { padding: 7px 10px; border: 1px solid var(--field); border-radius: var(--radius); background: var(--paper); width: 100% }
+::placeholder { color: var(--sub); opacity: 1 }
+textarea { resize: vertical; min-height: 128px; font: 13px/1.55 var(--mono) }
+.message { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.message-cell { max-width: 32ch }
+.message-cell .link { max-width: 100%; justify-content: start }
+dialog .notice { color: var(--blue) }
+dialog .warning { color: var(--danger) }
+#filter { margin-left: auto; position: relative; width: min(280px, 100%) }
+#filter input { padding: 6px 10px 6px 37px; background: var(--nav) }
+#filter input:focus { background: var(--paper) }
+#filter button { position: absolute; left: 0; color: var(--blue) }
+.grid { overflow: auto }
+table { border-collapse: collapse; text-align: left; width: 100%; font-size: 13px }
+th, td { padding: 6px 18px; border-bottom: 1px solid var(--rule); white-space: nowrap }
+th { color: var(--sub); background: var(--nav); height: 42px }
+th:first-child { width: 40% }
+th:last-child { text-align: right }
+td { height: 48px; font-variant-numeric: tabular-nums }
+td:first-child { min-width: 185px; white-space: normal; overflow-wrap: anywhere }
+td .link { text-align: left; font-size: 14px; gap: 10px; white-space: pre-wrap; word-break: break-word }
+tbody tr:is(:hover, :focus-within) { background: var(--hover) }
+td button:focus-visible { outline-offset: -1px }
+.actions { display: flex; justify-content: end }
+.actions button { padding: 4px 8px }
+.actions button:has([href="#trash"]):hover .icon, #clear:hover { color: var(--danger) }
+.actions button:hover:not(:disabled) { background: var(--selected) }
+td .icon { vertical-align: middle }
+.entities .link .icon { margin-right: 7px }
+#empty .illustration-base { fill: var(--selected) }
+#empty svg { max-width: 90%; height: auto; }
+#empty { text-align: center; margin: auto 0; padding: 36px 18px 56px }
+#empty h2 { margin: 14px 0 6px }
+#empty p, dialog p { color: var(--sub) }
+footer { margin-top: auto; border-top: 1px solid var(--rule); padding: 12px 18px; color: var(--sub); font-size: 13px }
+#count { margin-right: auto }
+footer button { border: 1px solid var(--rule); gap: 4px }
+footer button .icon { width: 16px }
+#next .icon { transform: rotate(180deg) }
+#status:not(:empty) { margin-inline: 18px }
+#status:not(:empty), #error:not(:empty) { padding: 12px 0; color: var(--danger) }
+#status[aria-busy=true] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.skeleton { display: none; overflow: hidden; position: relative }
+#status[aria-busy=true] ~ .skeleton { display: block; animation: reveal 0s .18s backwards }
+.skeleton div { height: 49px; border-bottom: 1px solid var(--rule); display: flex; align-items: center; padding: 0 18px; justify-content: space-between }
+.skeleton div::before, .skeleton div::after {
+  content: ""; height: 12px; border-radius: 6px; width: 28%; background: var(--rule);
+}
+.skeleton div::after { width: 16% }
+.skeleton div:nth-child(even)::before { width: 20% }
+@keyframes reveal { from { visibility: hidden } to { visibility: visible } }
+dialog { margin: 10px 10px 10px auto; border: 1px solid var(--rule); border-radius: var(--panel); height: calc(100dvh - 20px); max-height: none; width: min(496px,100% - 20px); max-width: 100%; padding: 22px 26px; box-shadow: -4px 0 20px var(--shade); color: var(--text); background: var(--paper) }
+dialog::backdrop { background: var(--scrim) }
+.panel { justify-content: space-between; border-bottom: 1px solid var(--rule); padding-bottom: 14px; margin-bottom: 18px }
+#close { font-size: 22px; line-height: 1 }
+#content, dialog form, .fields { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) }
+#heading, dialog form b { white-space: break-spaces; overflow-wrap: anywhere }
+dialog form b { font-family: var(--mono) }
+dialog form b::before { content: "“" }
+dialog form b::after { content: "”" }
+.pair { flex-wrap: wrap }
+label { display: grid; gap: 5px; font-weight: 500 }
+input[type=checkbox] { width: auto }
+pre, code { border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mono); background: var(--nav); padding: 12px; max-height: 330px; overflow: auto; margin: 0 }
+dl { margin: 0; display: grid; gap: 6px 12px; grid-template-columns: 112px minmax(0, 1fr); font-size: 13px }
+dt { color: var(--sub) }
+img { max-width: 100%; max-height: 330px; object-fit: contain }
+.drop { border-radius: var(--radius); padding: 26px 12px; background: var(--nav); border: 1px dashed var(--brand); text-align: center }
+.drop input { border: none; background: transparent }
+.drag { outline: 2px dashed var(--brand); outline-offset: -6px }
+#keys { display: flex; align-items: end; gap: 12px; background: var(--nav); padding: 14px 18px; flex-wrap: wrap }
+#query { background: var(--nav); padding: 14px 18px; display: grid; gap: 8px; min-width: 0 }
+#query, #keys { border-bottom: 1px solid var(--rule) }
+#query .pair { flex-wrap: wrap }
+#query-note, #crumbs span { overflow-wrap: anywhere; min-width: 0 }
+#sql { min-height: 56px }
+.document-json { min-height: 42dvh }
+#keys label { flex: 1; min-width: 150px; max-width: 290px }
+.apply { color: var(--blue); border: 1px solid currentColor; background: var(--paper) }
+.entities th:first-child { width: auto }
+.entities td, .entities th, .entities .link { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30ch }
+.entities .link { display: block }
+.entity-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.property-heading { display: flex; align-items: center; justify-content: space-between }
+.property-heading button, summary { color: var(--blue); cursor: pointer }
+.property-list { display: grid; gap: 12px }
+.property { display: grid; grid-template-columns: minmax(0, 1fr) 112px auto; gap: 8px; border-top: 1px solid var(--rule); padding-top: 12px }
+.property textarea { grid-column: 1/-1; min-height: 44px }
+details pre { margin-top: 10px }
+
+@media (prefers-reduced-motion: no-preference) {
+  button:hover, tbody tr:hover { transition: background-color .14s }
+  dialog[open] { animation: slide .2s ease-out }
+  dialog[open]::backdrop { animation: fade .18s ease-out }
+  aside.open { animation: slide .16s ease-out; --offset: -14px }
+  #empty:not([hidden]), #status[aria-busy=false] ~ .grid { animation: appear .17s ease-out }
+  #status[aria-busy=true] ~ .skeleton::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(100deg, transparent 25%, var(--paper) 50%, transparent 75%);
+    opacity: .72; animation: shimmer 1.45s linear infinite;
+  }
+}
+@keyframes appear { from { opacity: .78; transform: translateY(4px) } }
+@keyframes slide { from { opacity: .35; transform: translateX(var(--offset, 20px)) } }
+@keyframes fade { from { opacity: 0 } }
+@keyframes shimmer { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+
+@media (max-width: 960px) {
+  #menu { display: flex }
+  .shell { display: block }
+  aside { display: none; position: absolute; inset: 56px auto 0 0; width: 246px; z-index: 2; box-shadow: 4px 0 16px var(--shade); overflow: auto }
+  aside.open { display: flex }
+  main { padding: 15px; min-height: calc(100dvh - 56px) }
+  header { padding: 0 8px; gap: 6px }
+  .product, .local { display: none }
+  header .preference:first-of-type { margin-left: auto }
+}
+@media (max-width: 620px) {
+  #filter { width: 100% }
+  main { padding: 10px }
+  .title { margin: 5px 2px 14px }
+  h1 { font-size: 23px }
+  .preference select { width: 38px; padding: 0; color: transparent }
+  .preference::after { display: none }
+  .preference .icon { left: 10px }
+  .tools, #keys, #query, footer { padding: 12px }
+  #keys label { max-width: none }
+  dialog { padding: 16px; margin: 0; width: 100%; height: 100dvh; border-radius: 0 }
+  footer button { border: 0; padding-inline: 5px }
+  .actions button { min-height: 40px; padding-inline: 9px }
+  #empty { padding-block: 26px }
+  th:not(:first-child, :last-child), td:not(:first-child, :last-child) { display: none }
+  td, th { padding-inline: 8px }
+  .entities tr > :nth-child(2) { display: table-cell }
+  td:first-child { min-width: 130px }
+  footer { gap: 0 }
+}
+
+@media (max-width: 420px) {
+  header { gap: 2px }
+  header > svg { width: 23px; margin-right: 4px }
+  header strong { font-size: 17px }
+  #connections { padding: 6px }
+  .tools { gap: 4px }
+  .tools button { padding-inline: 8px }
+  td:first-child { min-width: 96px }
+  .entities td, .entities th { padding-inline: 5px }
+  .entities .link { max-width: 16ch }
+}
+
+@media (max-width: 359px) {
+  #connections span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
+}

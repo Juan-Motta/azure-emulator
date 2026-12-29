@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "blob": {
+    "documents": {
+      "hello.txt": { "content": "Hello World" }
+    }
+  },
+  "queue": {
+    "orders": ["order-001", "order-002"]
+  },
+  "table": {
+    "Customers": [
+      { "PartitionKey": "customers", "RowKey": "001", "name": "John" }
+    ]
+  }
+}

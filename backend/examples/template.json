@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "queueName": { "type": "string", "defaultValue": "orders" }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "devstoreaccount1",
+      "location": "eastus",
+      "kind": "StorageV2",
+      "sku": { "name": "Standard_LRS" },
+      "properties": {},
+      "resources": [
+        {
+          "type": "blobServices",
+          "apiVersion": "2023-05-01",
+          "name": "default",
+          "resources": [
+            {
+              "type": "containers",
+              "apiVersion": "2023-05-01",
+              "name": "documents",
+              "properties": { "publicAccess": "None" }
+            }
+          ]
+        },
+        {
+          "type": "queueServices",
+          "apiVersion": "2023-05-01",
+          "name": "default",
+          "resources": [
+            {
+              "type": "queues",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('queueName')]"
+            }
+          ]
+        },
+        {
+          "type": "tableServices",
+          "apiVersion": "2023-05-01",
+          "name": "default",
+          "resources": [
+            {
+              "type": "tables",
+              "apiVersion": "2023-05-01",
+              "name": "Customers"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

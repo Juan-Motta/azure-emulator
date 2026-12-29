@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore local Blob, Queue, Table, Cosmos DB and Service Bus with Azemu.">
+  <title>Azemu | Storage explorer</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg hidden xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16"/></symbol>
+    <symbol id="theme-icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path fill="currentColor" stroke="none" d="M10 2a8 8 0 0 0 0 16Z"/></symbol>
+    <symbol id="back" viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path fill="#54bbfc" d="m12 1 11 5.5L12 12 1 6.5z"/><path fill="#1282d5" d="M1 8l10 5v10L1 18z"/><path fill="#00539d" d="m23 8-10 5v10l10-5z"/></symbol>
+    <symbol id="servicebus" viewBox="0 0 24 24"><path d="M5 12h7V5h7m-7 7v7h7" stroke="#1077bd" stroke-width="2" fill="none"/><rect x="1" y="8" width="8" height="8" rx="2" fill="#00539d"/><rect x="15" y="1" width="8" height="8" rx="2" fill="#1282d5"/><rect x="15" y="15" width="8" height="8" rx="2" fill="#1282d5"/></symbol>
+    <symbol id="cosmos" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#0787e2"/><path d="M5 16a8 8 0 0 0 14-8Q16 15 5 16" fill="#0757ad"/><ellipse cx="12" cy="12" rx="12" ry="3.8" transform="rotate(-32 12 12)" stroke="#55ceff" stroke-width="1.7" fill="none"/><circle cx="8.5" cy="8" r="1.8" fill="#84eaff"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path fill="#1077bd" d="M2 6h20v15H2z"/><path fill="#50bef5" d="M1 3h22v5H1z"/><path stroke="white" stroke-width="2" d="M8 12h8"/></symbol>
+    <symbol id="queues" viewBox="0 0 24 24"><path fill="#00539d" d="M1 2h16v12H1z"/><path fill="#54bbfc" d="M4 6h16v12H4z"/><path fill="#1077bd" d="M7 10h16v12H7z"/><path fill="none" stroke="white" stroke-width="1.5" d="m8 12 7 5 7-5"/></symbol>
+    <symbol id="tables" viewBox="0 0 24 24"><rect x="1" y="3" width="22" height="18" rx="1" fill="#1077bd"/><path fill="#54bbfc" d="M2 4h20v4H2z"/><path stroke="white" stroke-width="1.4" d="M2 9h20M2 15h20M9 9v11M16 9v11"/></symbol>
+    <symbol id="edit" viewBox="0 0 20 20"><path d="m3 13 11-11 4 4L7 17l-5 1zM12 4l4 4"/></symbol>
+    <symbol id="plus" viewBox="0 0 20 20"><path d="M10 2v16M2 10h16"/></symbol>
+    <symbol id="refresh-icon" viewBox="0 0 20 20"><path d="M17 7a7.5 7.5 0 1 0 .2 5M17 2v5h-5"/></symbol>
+    <symbol id="search" viewBox="0 0 20 20"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></symbol>
+    <symbol id="link" viewBox="0 0 20 20"><path d="m8 7 3-3a4 4 0 1 1 5.7 5.7l-3 3M12 13l-3 3a4 4 0 1 1-5.7-5.7l3-3M7 13l6-6"/></symbol>
+    <symbol id="upload" viewBox="0 0 20 20"><path d="M10 14V2M4 8l6-6 6 6M2 13v5h16v-5"/></symbol>
+    <symbol id="download" viewBox="0 0 20 20"><path d="M10 2v12M4 8l6 6 6-6M2 13v5h16v-5"/></symbol>
+    <symbol id="trash" viewBox="0 0 20 20"><path d="M2 5h16M7 5V2h6v3M4 5l1 13h10l1-13M8 8v7M12 8v7"/></symbol>
+    <symbol id="copy" viewBox="0 0 20 20"><rect x="7" y="6" width="10" height="12" rx="1"/><path d="M12 4V2H3v11h2"/></symbol>
+    <symbol id="file" viewBox="0 0 20 20"><path d="M4 1h7l5 5v13H4zM11 1v5h5M7 10h6M7 14h5"/></symbol>
+    <symbol id="folder" viewBox="0 0 20 20"><path fill="#ffca50" stroke="#cb8e15" d="M1 4h7l2 2h9v11H1zM1 8h18"/></symbol>
+    <symbol id="server" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="11" rx="1"/><path d="M10 14v3M6 17h8"/></symbol>
+  </svg>
+  <header>
+    <button id="menu" aria-label="Toggle navigation" data-label-es="Mostrar u ocultar navegación" aria-controls="nav" aria-expanded="false"><svg aria-hidden="true" class="icon" viewBox="0 0 20 20"><path d="M2 4h16M2 10h16M2 16h16"/></svg></button>
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path fill="white" d="m14 1 13 6.5L14 14 1 7.5zM1 10l12 6v11L1 21z"/><path fill="#93dcff" d="m27 10-12 6v11l12-6z"/></svg>
+    <strong>Azemu</strong><span class="product" data-es="Explorador de recursos">Resource explorer</span>
+    <span class="local"><svg aria-hidden="true" class="icon"><use href="#server"/></svg><span data-es="Emulador local">Local emulator</span></span>
+    <label class="preference">
+      <svg aria-hidden="true" class="icon"><use href="#globe"/></svg>
+      <select id="language" aria-label="Interface language" data-label-es="Idioma de la interfaz">
+        <option value="en" lang="en">English</option>
+        <option value="es" lang="es">Español</option>
+      </select>
+    </label>
+    <label class="preference">
+      <svg aria-hidden="true" class="icon"><use href="#theme-icon"/></svg>
+      <select id="theme" aria-label="Theme" data-label-es="Tema">
+        <option value="system" data-es="Sistema">System</option>
+        <option value="light" data-es="Claro">Light</option>
+        <option value="dark" data-es="Oscuro">Dark</option>
+      </select>
+    </label>
+    <button id="connections"><svg aria-hidden="true" class="icon"><use href="#link"/></svg><span data-es="Conexiones">Connections</span></button>
+  </header>
+  <div class="shell">
+    <aside id="nav">
+      <div class="account"><svg aria-hidden="true" class="glyph"><use href="#cube"/></svg><div><small data-es="Cuenta de almacenamiento">Storage account</small><b id="account">Connecting…</b></div></div>
+      <nav aria-label="Services" data-label-es="Servicios">
+        <button id="home"><svg aria-hidden="true" class="glyph"><use href="#box"/></svg>Blob Storage</button>
+        <button id="queue-home"><svg aria-hidden="true" class="glyph"><use href="#queues"/></svg>Queue Storage</button>
+        <button id="table-home"><svg aria-hidden="true" class="glyph"><use href="#tables"/></svg>Table Storage</button>
+        <button id="cosmos-home" hidden><svg aria-hidden="true" class="glyph"><use href="#cosmos"/></svg>Cosmos DB</button>
+        <button id="servicebus-home" hidden><svg aria-hidden="true" class="glyph"><use href="#servicebus"/></svg>Service Bus</button>
+        <div id="tree"></div>
+      </nav>
+      <section id="endpoints"><h2 data-es="Puntos de conexión locales">Local endpoints</h2></section>
+    </aside>
+    <main>
+      <nav id="crumbs" aria-label="Breadcrumb" data-label-es="Ruta de navegación"></nav>
+      <div class="title"><svg aria-hidden="true" class="glyph"><use href="#box"/></svg><h1 tabindex="-1" data-es="Contenedores">Containers</h1></div>
+      <div class="workspace">
+        <div class="tools">
+          <button id="add" class="primary" disabled data-es="Crear contenedor">Create container</button>
+          <button id="bus-send" hidden data-es="Enviar mensaje">Send message</button>
+          <button id="bus-switch" hidden></button>
+          <button id="receive" hidden><svg aria-hidden="true" class="icon"><use href="#download"/></svg><span data-es="Recibir">Receive</span></button>
+          <button id="clear" hidden><svg aria-hidden="true" class="icon"><use href="#trash"/></svg><span data-es="Borrar mensajes">Clear messages</span></button>
+          <button id="refresh"><svg aria-hidden="true" class="icon"><use href="#refresh-icon"/></svg><span data-es="Actualizar">Refresh</span></button>
+          <form id="filter" role="search">
+            <input id="prefix" type="search" placeholder="Filter by prefix" aria-label="Filter by prefix">
+            <button aria-label="Apply prefix" data-label-es="Aplicar prefijo"><svg aria-hidden="true" class="icon"><use href="#search"/></svg></button>
+          </form>
+        </div>
+        <noscript>Enable JavaScript to explore local storage.</noscript>
+        <form id="keys" role="search" hidden>
+          <label>PartitionKey<input id="partition" aria-label="Filter PartitionKey" data-label-es="Filtrar PartitionKey" placeholder="All partitions" data-placeholder-es="Todas las particiones"></label>
+          <label>RowKey<input id="row" aria-label="Find RowKey" data-label-es="Buscar RowKey" placeholder="All rows in partition" data-placeholder-es="Todas las filas de la partición"></label>
+          <button class="apply"><svg aria-hidden="true" class="icon"><use href="#search"/></svg><span data-es="Aplicar">Apply</span></button>
+          <button id="reset-keys" type="button" data-es="Restablecer">Reset</button>
+        </form>
+        <form id="query" hidden>
+          <label><span data-es="Consulta SQL">SQL query</span><textarea id="sql" rows="2" spellcheck="false" required></textarea></label>
+          <div class="pair">
+            <button class="apply" data-es="Ejecutar consulta">Run query</button>
+            <button id="reset-query" type="button" data-es="Restablecer">Reset</button>
+            <small id="query-note"></small>
+          </div>
+        </form>
+        <p id="peek-note" hidden data-es="Se muestran hasta 32 mensajes sin recibirlos. Recibir oculta temporalmente el siguiente mensaje disponible.">Peek shows up to 32 visible messages without receiving them. Receive hides the next available message.</p>
+        <div id="status" role="status"></div>
+        <div class="grid"><table><thead></thead><tbody></tbody></table></div>
+        <div class="skeleton" aria-hidden="true">
+          <div></div><div></div><div></div><div></div><div></div>
+        </div>
+        <section id="empty" hidden>
+          <svg viewBox="0 0 216 124" width="216" height="124" aria-hidden="true">
+            <ellipse cx="108" cy="107" rx="89" ry="11" class="illustration-base"/>
+            <path d="M16 74h22V41h25M151 27h35v39h17" fill="none" stroke="#84bdec" stroke-dasharray="4 4"/>
+            <g fill="#88cbff"><circle cx="16" cy="74" r="3"/><circle cx="203" cy="66" r="3"/><path d="M49 12h2v12h-2zM44 17h12v2H44zM181 78h2v12h-2zM176 83h12v2h-12z"/></g>
+            <path fill="#bce6ff" d="m51 51 58-25 57 25-57 28z"/>
+            <path fill="#197aca" d="M51 51v37l58 27V79z"/>
+            <path fill="#0758a5" d="M166 51v37l-57 27V79z"/>
+            <path fill="#0497ee" d="m77 23 32-14 31 14-31 16z"/>
+            <path fill="#66c9ff" d="M77 23v32l32 15V39z"/>
+            <path fill="#0076cf" d="M140 23v32l-31 15V39z"/>
+            <path fill="#83d2ff" d="M51 51 109 79 94 92 36 64z"/>
+            <path fill="#40aef6" d="m109 79 57-28 15 13-57 28z"/>
+          </svg>
+          <h2></h2><p></p>
+        </section>
+        <footer><span id="count" role="status"></span><button id="prev"><svg aria-hidden="true" class="icon"><use href="#back"/></svg><span data-es="Anterior">Previous</span></button><button id="next"><span data-es="Siguiente">Next</span><svg aria-hidden="true" class="icon"><use href="#back"/></svg></button></footer>
+      </div>
+    </main>
+  </div>
+  <dialog aria-labelledby="heading">
+    <div class="panel"><h2 id="heading"></h2><button id="close" aria-label="Close" data-label-es="Cerrar">×</button></div>
+    <div id="content"></div><p id="error" role="alert"></p>
+  </dialog>
+</body>
+</html>

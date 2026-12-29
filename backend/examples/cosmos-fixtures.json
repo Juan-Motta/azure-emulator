@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "cosmos": {
+    "Store": {
+      "Orders": {
+        "partitionKey": "/tenant",
+        "documents": [
+          { "id": "order-1", "tenant": "west", "total": 42, "items": [{ "sku": "A", "units": 2 }] },
+          { "id": "order-1", "tenant": "east", "total": 18 }
+        ]
+      }
+    }
+  }
+}

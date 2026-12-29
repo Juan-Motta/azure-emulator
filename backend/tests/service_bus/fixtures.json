@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "serviceBus": {
+    "queues": { "orders": [] },
+    "topics": {
+      "events": { "subscriptions": ["billing", "audit"] }
+    }
+  }
+}

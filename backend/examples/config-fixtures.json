@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "appConfig": [
+    { "key": "Shop:Mode", "value": "demo" },
+    { "key": "Shop:Mode", "label": "test", "value": "offline", "tags": { "team": "shop" } },
+    { "key": "Shop:Password", "secret": "shop-password" }
+  ],
+  "vault": [
+    { "name": "shop-password", "value": "demo-only", "contentType": "text/plain" }
+  ]
+}
