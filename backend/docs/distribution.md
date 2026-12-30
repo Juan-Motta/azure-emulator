@@ -24,6 +24,38 @@ Use [install.py](../install.py) with Python **3.11+** (standard library only). N
 - **Update:** stop azemu and repeat the install command with `--force`. This replaces only the executable after verification. Without it, existing installations are preserved.
 - **Uninstall:** remove only `azemu` or `azemu.exe` from the bin directory. The installer never manages your project data or shell profile.
 
+## Docker and Compose
+
+Run Blob, Queue, Table and the embedded portal with Docker Engine (Linux containers), BuildKit and Compose v2 or later. There is no published image to pull. Build from the same **Linux archive** used by the native installer, even on a Mac or Windows host.
+
+1. From a trusted build **including `start --docker`**, download the [release bundle](#release-automation) and [verify the archive](#verify-a-download). Older packages without this flag will not work. Use `linux-x64` for AMD64 or `linux-arm64` for ARM64. On Linux you can also [build the package locally](#build-and-verify).
+2. From `backend/`, put the matching `azemu-<version>-linux-<arch>.tar.gz` in `target/dist/` without unpacking it. Keep only one version for that architecture. The first build needs access to the public Distroless base image.
+3. Run the following commands and open **http://127.0.0.1:8080**. Use the exact address, not `localhost`, because the portal validates Host and Origin.
+
+```sh
+docker compose up -d --build
+docker compose logs azemu
+```
+
+Use the normal host Storage connection strings (Blob 10000, Queue 10001, Table 10002). Run `docker compose down` to stop. The named volume keeps SQLite data across container recreation. To update, replace the archive and repeat the build command. Do not share a data volume between running instances.
+
+### Plain Docker
+
+From the same directory, with Compose stopped:
+
+```sh
+docker build -f Dockerfile -t azemu:local target/dist
+docker run --rm --name azemu --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:10000-10002:10000-10002 \
+  -v azemu-data:/data azemu:local
+```
+
+This example uses a separate volume. The [Dockerfile](../Dockerfile) copies only the executable and license into a [Distroless C/C++ runtime](https://github.com/GoogleContainerTools/distroless). It runs as UID 65532 with no compiler, shell or package manager. Use `docker run --rm azemu:local --version` to inspect the binary and `docker image ls azemu:local` for image size.
+
+**Local development only.** The image passes `start --docker` so Storage and the portal listen on all IPv4 interfaces inside the container. Native launches still default to loopback. Keep [published ports on 127.0.0.1](https://docs.docker.com/engine/network/port-publishing/) with identical host and container ports. Do not use host networking, expose these ports to a LAN or attach untrusted containers to the same network. Other services retain their loopback bindings.
+
+The Linux CI jobs run `python -B tests/docker_test.py` after packaging. The check builds the image, checks the portal configuration and signed Storage requests, recreates the container and reads back a blob. It requires the four default ports and uses a disposable Compose project and volume.
+
 ## Verify a download
 
 Download the archive and `SHA256SUMS` from the **same** [GitHub Release](https://github.com/Juan-Motta/azure-emulator/releases). Before extracting, compare the complete hash with the line for the exact filename. Replace the example version with the downloaded version:

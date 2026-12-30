@@ -46,7 +46,7 @@ enum Command {
         #[arg(long, default_value = ".azemu")]
         data_dir: PathBuf,
     },
-    /// Start the Blob endpoint on IPv4 loopback
+    /// Start the Blob endpoint (IPv4 loopback by default)
     Start(Start),
 }
 
@@ -84,6 +84,9 @@ enum Output {
 #[derive(clap::Args)]
 #[command(group(clap::ArgGroup::new("https").args(["app_config_port", "vault_port", "cosmos_port", "identity_port"]).multiple(true)))]
 struct Start {
+    /// Container only: listen on all IPv4 interfaces for Storage and portal; publish ports to 127.0.0.1
+    #[arg(long)]
+    docker: bool,
     /// Use temporary storage and choose free ports unless explicitly set
     #[arg(long, conflicts_with = "data_dir")]
     ephemeral: bool,
@@ -153,6 +156,16 @@ struct Start {
     /// Directory for the persistent local database
     #[arg(long, default_value = ".azemu")]
     data_dir: PathBuf,
+}
+
+impl Start {
+    fn storage_ip(&self) -> Ipv4Addr {
+        if self.docker {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -321,21 +334,22 @@ async fn start_server(
     let cancellation = cancelled(&start);
     let default_port = |port| if start.ephemeral { 0 } else { port };
     let port = start.port.unwrap_or(default_port(10000));
-    let blob = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let ip = start.storage_ip();
+    let blob = TcpListener::bind((ip, port)).await?;
     let portal_default = |port| start.portal.then_some(default_port(port));
-    let queue = bind(start.queue_port.or(portal_default(10001))).await?;
-    let table = bind(start.table_port.or(portal_default(10002))).await?;
-    let portal = bind(start.portal_port.or(portal_default(8080))).await?;
+    let queue = bind(ip, start.queue_port.or(portal_default(10001))).await?;
+    let table = bind(ip, start.table_port.or(portal_default(10002))).await?;
+    let portal = bind(ip, start.portal_port.or(portal_default(8080))).await?;
     let tls = match (start.tls_cert, start.tls_key) {
         (Some(cert), Some(key)) => Some(config_tls::acceptor(&cert, &key)?),
         _ => None,
     };
-    let bus = bind(start.service_bus_port).await?;
-    let bus_admin = bind(start.service_bus_admin_port).await?;
-    let config = bind(start.app_config_port).await?;
-    let vault = bind(start.vault_port).await?;
-    let cosmos = bind(start.cosmos_port).await?;
-    let authority = bind(start.identity_port).await?;
+    let bus = bind(Ipv4Addr::LOCALHOST, start.service_bus_port).await?;
+    let bus_admin = bind(Ipv4Addr::LOCALHOST, start.service_bus_admin_port).await?;
+    let config = bind(Ipv4Addr::LOCALHOST, start.app_config_port).await?;
+    let vault = bind(Ipv4Addr::LOCALHOST, start.vault_port).await?;
+    let cosmos = bind(Ipv4Addr::LOCALHOST, start.cosmos_port).await?;
+    let authority = bind(Ipv4Addr::LOCALHOST, start.identity_port).await?;
     let db = match plan {
         Some(plan) => {
             plan.apply(&start.data_dir, queue.is_some(), table.is_some())
@@ -412,13 +426,13 @@ async fn start_server(
         ),
     ] {
         if let Some(listener) = listener {
-            urls.push((key, format!("{scheme}://{}", listener.local_addr()?)));
+            urls.push((key, format!("{scheme}://{}", advertised(listener)?)));
         }
     }
     let portal_app = if let (Some(listener), Some(queue_url), Some(table_url)) =
         (&portal, queue_url, table_url)
     {
-        let address = listener.local_addr()?;
+        let address = advertised(listener)?;
         let host = if address.port() == 80 {
             address.ip().to_string()
         } else {
@@ -574,17 +588,22 @@ async fn open_storage(dir: &std::path::Path, queue: bool, table: bool) -> Result
     Ok(db)
 }
 
+// Published host ports mirror container ports. Never advertise a wildcard address.
+fn advertised(listener: &TcpListener) -> io::Result<std::net::SocketAddr> {
+    Ok((Ipv4Addr::LOCALHOST, listener.local_addr()?.port()).into())
+}
+
 fn endpoint(listener: &TcpListener) -> io::Result<String> {
     Ok(format!(
         "http://{}/{}",
-        listener.local_addr()?,
+        advertised(listener)?,
         auth::ACCOUNT
     ))
 }
 
-async fn bind(port: Option<u16>) -> io::Result<Option<TcpListener>> {
+async fn bind(ip: Ipv4Addr, port: Option<u16>) -> io::Result<Option<TcpListener>> {
     match port {
-        Some(port) => Ok(Some(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?)),
+        Some(port) => Ok(Some(TcpListener::bind((ip, port)).await?)),
         None => Ok(None),
     }
 }
@@ -631,4 +650,17 @@ fn https_ports_require_a_shared_certificate_pair() {
     assert!(!valid(&["--tls-cert", "cert"]));
     assert!(!valid(&["--tls-key", "key"]));
     assert!(!valid(&["--tls-cert", "cert", "--tls-key", "key"]));
+}
+
+#[test]
+fn docker_binding_is_opt_in() {
+    for (args, expected) in [
+        (vec!["azemu", "start"], Ipv4Addr::LOCALHOST),
+        (vec!["azemu", "start", "--docker"], Ipv4Addr::UNSPECIFIED),
+    ] {
+        let Command::Start(start) = Cli::try_parse_from(args).unwrap().command else {
+            panic!("expected start");
+        };
+        assert_eq!(start.storage_ip(), expected);
+    }
 }
