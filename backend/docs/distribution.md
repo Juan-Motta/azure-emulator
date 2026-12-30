@@ -25,13 +25,21 @@ python -B tests/package_native.py
 
 Use `python3` or `py -3` if necessary. By default the packager reads `target/release/azemu` (Windows: `azemu.exe`) and writes to `target/dist/`. Set `AZEMU_BIN` to a trusted native release build if using a custom Cargo target directory. Use `--output-dir PATH` to change the destination. The packager executes the binary and checks its version against Cargo.toml. It does not compile or cross-compile.
 
-| Platform | Archive suffix | Inspection tools | Archive validation |
-|---|---|---|---|
-| macOS Apple Silicon | `macos-arm64.tar.gz` | `lipo`, `otool` | Passed locally |
-| macOS Intel | `macos-x64.tar.gz` | `lipo`, `otool` | Pending |
-| Linux x86-64 | `linux-x64.tar.gz` | `readelf`, `ldd` | Pending |
-| Linux ARM64 | `linux-arm64.tar.gz` | `readelf`, `ldd` | Pending |
-| Windows x64 | `windows-x64.zip` | LLVM `llvm-readobj` | Pending |
+## Phase 1 results
+
+All five jobs passed in [run 52653567032](https://github.com/Juan-Motta/azure-emulator/actions/runs/52653567032) at `c5393dd`. Sizes are for the executable and the native archive inside the CI artifact, not the outer Actions download.
+
+| Platform | Archive | Inspection tools | Binary MiB | Archive MiB |
+|---|---|---|---:|---:|
+| macOS Apple Silicon | `azemu-0.9.0-macos-arm64.tar.gz` | lipo, otool | 12.66 | 5.06 |
+| macOS Intel | `azemu-0.9.0-macos-x64.tar.gz` | lipo, otool | 14.02 | 5.37 |
+| Ubuntu 24.04 x86-64 | `azemu-0.9.0-linux-x64.tar.gz` | readelf, ldd | 15.42 | 5.62 |
+| Ubuntu 24.04 ARM64 | `azemu-0.9.0-linux-arm64.tar.gz` | readelf, ldd | 13.92 | 5.45 |
+| Windows x64 | `azemu-0.9.0-windows-x64.zip` | llvm-readobj | 12.14 | 4.93 |
+
+- Both macOS builds linked only libSystem and libiconv.
+- Both Ubuntu builds used the architecture-specific loader, glibc, libgcc_s and libm. These are not static musl builds.
+- The initial Windows build imported `VCRUNTIME140.dll`. The final build linked the Visual C++ runtime statically and passed the DLL guard. It still uses Windows system libraries.
 
 The [workflow](../../.github/workflows/platforms.yml) runs `tests/package_native_test.py` and the packaging command on each native runner. Successful jobs retain the archives as CI artifacts for seven days. A successful build on one host does not establish support for older macOS releases, other Linux libc versions or every Windows installation.
 
