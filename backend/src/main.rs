@@ -247,7 +247,8 @@ async fn run(command: Command, temp: &mut Option<tempfile::TempDir>) -> Result<E
         Command::Start(start) => start,
     };
     // Register signal handlers before spawning Bicep or creating temporary state.
-    let mut stop: Shutdown<'_> = std::pin::pin!(shutdown(start.ephemeral));
+    // As PID 1 in Docker, the server needs explicit signal handlers to exit.
+    let mut stop: Shutdown<'_> = std::pin::pin!(shutdown(start.ephemeral || start.docker));
     if let Some(result) = stop.as_mut().now_or_never() {
         result?;
         return Ok(cancelled(&start));

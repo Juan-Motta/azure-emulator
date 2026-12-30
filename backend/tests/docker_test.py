@@ -46,6 +46,11 @@ class Docker(unittest.TestCase):
             self.assertEqual(request(queue, "PUT", "")[0], 201)
         with closing(HTTPConnection("127.0.0.1", 10002, timeout=5)) as table:
             self.assertEqual(send(table, "POST", "Tables", {"TableName": "Orders"})[0], 201)
+        container = subprocess.check_output(
+            ["docker", "compose", "-p", project, "ps", "-q", "azemu"], text=True, timeout=10).strip()
+        compose("stop")
+        self.assertEqual(subprocess.check_output(
+            ["docker", "wait", container], text=True, timeout=10).strip(), "0")
         start()
         with closing(HTTPConnection("127.0.0.1", 10000, timeout=5)) as blob:
             self.assertEqual(request(blob, "GET", "/test")[:2], (200, b"persistent"))
