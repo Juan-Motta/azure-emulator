@@ -13,6 +13,8 @@ The portable executable includes the portal. No Python, Rust, Node.js, Docker or
 | Linux ARM64 / x86-64 | `linux-arm64.tar.gz` / `linux-x64.tar.gz` |
 | Windows x64 | `windows-x64.zip` |
 
+**Linux:** the x64 and ARM64 binaries are dynamically linked against glibc, libgcc_s and libm. We build and test on Ubuntu 24.04. Other glibc versions are not guaranteed to work. For Alpine (musl) or a missing loader or library, use [Docker Compose](#docker-and-compose) instead. The container supplies its own runtime.
+
 [Verify the SHA-256 checksum](#verify-a-download), then extract the **native archive** and open the folder containing `azemu` or `azemu.exe` and `LICENSE`. Alternatively, [install for your user](#install-azemu) directly from the bundle. The installer verifies the selected archive itself.
 
 ## First run
@@ -35,7 +37,9 @@ The [Bicep compiler](deployment.md) is optional for Bicep input. Packages do not
 
 ## Install azemu
 
-Use [install.py](../install.py) with Python **3.11+** (standard library only). No administrator privileges or PATH edits are needed. Supported targets: macOS and Linux x64/ARM64, Windows x64. Use the portable archive above if you prefer not to install Python.
+Use [install.py](../install.py) with Python **3.11+** (standard library only). No administrator privileges or PATH edits are needed. See [platform requirements](#get-the-package) for the native runtime. Use the portable archive above if you prefer not to install Python.
+
+**Use trusted packages only.** After checking SHA-256, the installer runs the staged executable with `--version` before installing or replacing it. If it cannot start, exits unsuccessfully, takes longer than 10 seconds or reports a different version, the installer leaves the existing executable in place. This checks compatibility, not publisher identity.
 
 From the directory containing `install.py`, point the installer to the [extracted bundle](#get-the-package). Replace the example path with the directory containing `SHA256SUMS`, not the ZIP file or the extracted executable.
 
@@ -121,6 +125,10 @@ python -B tests/package_native.py
 ```
 
 Use `python3` or `py -3` if necessary. By default the packager reads `target/release/azemu` (Windows: `azemu.exe`) and writes to `target/dist/`. Set `AZEMU_BIN` to a trusted native release build if using a custom Cargo target directory. Use `--output-dir PATH` to change the destination. The packager executes the binary and checks its version against Cargo.toml. It does not compile or cross-compile.
+
+## Phase 6 results
+
+[Integrated validation of 1.0.0](v1.0.md) passed locally on macOS ARM64. Publication is separate from validation.
 
 ## Phase 5 results
 

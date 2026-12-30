@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import platform
 import shlex
+import shutil
 import subprocess
 import tomllib
 import sys
@@ -35,6 +36,27 @@ class Installer(unittest.TestCase):
             self.assertEqual(install.target(system, cpu), expected)
         with self.assertRaises(ValueError):
             install.target("Windows", "ARM64")
+
+    def test_unusable_update_preserves_previous_installation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            binary = folder / install.EXE
+            binary.write_bytes(b"previous")
+            suffix = install.target(platform.system(), platform.machine())
+            stem = "azemu-1.0.0-" + suffix.split(".")[0]
+            (folder / stem).mkdir()
+            (folder / stem / install.EXE).write_bytes(b"invalid")
+            fmt = "zip" if suffix.endswith(".zip") else "gztar"
+            archive = Path(shutil.make_archive(str(folder / stem), fmt, folder, stem))
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (folder / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+            result = subprocess.run(
+                [sys.executable, "-B", ROOT / "install.py", "--from-dir", folder,
+                 "--bin-dir", folder, "--force"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("--version", result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(binary.read_bytes(), b"previous")
 
     def test_native_install_and_update(self):
         version = tomllib.loads((ROOT / "Cargo.toml").read_text("utf-8"))["package"]["version"]
@@ -78,6 +100,12 @@ class Installer(unittest.TestCase):
             self.assertIn("SHA-256", result.stderr)
             self.assertEqual(binary.read_bytes(), b"old")
             self.assertEqual(list(dest.iterdir()), [binary])
+
+            local.write_bytes(data)
+            with patch("install.subprocess.check_output", return_value=b"azemu 0.0.1\n"):
+                with self.assertRaisesRegex(ValueError, "Expected azemu"):
+                    install.install(dest, folder, None, True)
+            self.assertEqual(binary.read_bytes(), b"old")
 
             with patch("install.urlopen", side_effect=[io.BytesIO(checksum.encode()), io.BytesIO(data)]) as get:
                 install.install(dest, None, None, True)

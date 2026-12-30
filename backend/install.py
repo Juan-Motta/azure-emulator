@@ -6,6 +6,7 @@ import platform
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
@@ -85,6 +86,13 @@ def install(dest, folder, version, force):
                 raise ValueError("SHA-256 mismatch; installation cancelled")
         binary = Path(tmp) / EXE
         unpack(archive, binary)
+        try:
+            reported = subprocess.check_output(
+                [binary.absolute(), "--version"], cwd=tmp, stdin=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError(f"Cannot run azemu --version on this system: {error}") from error
+        if reported.strip() != f"azemu {version}".encode():
+            raise ValueError(f"Expected azemu {version} from --version; installation cancelled")
         if force:
             binary.replace(output)
         else:
@@ -94,7 +102,8 @@ def install(dest, folder, version, force):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, epilog="Requires Python 3.11+. "
-                                     "Prints a temporary portal start command without running it.")
+                                     "Use trusted packages only: runs azemu --version before installation. "
+                                     "Does not start the server.")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--version", help="Exact version without v (default: latest stable)")
     source.add_argument("--from-dir", type=Path, help="Extracted release-bundle with SHA256SUMS and the archive")

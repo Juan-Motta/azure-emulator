@@ -4,7 +4,7 @@ Run Azure services locally for development and tests, without an Azure login or 
 
 ## Try Storage without saving data
 
-1. [Get the native package](backend/docs/distribution.md#get-the-package) for macOS, Linux or Windows. Verify it, extract it and open a terminal in the folder containing the executable.
+1. [Get the native package](backend/docs/distribution.md#get-the-package) for macOS, Linux (glibc, tested on Ubuntu 24.04) or Windows. Verify it, extract it and open a terminal in the folder containing the executable. For musl-based Linux, use [Docker Compose](backend/docs/distribution.md#docker-and-compose).
 2. Run the command for your platform:
 
    | Terminal | Command |
