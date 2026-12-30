@@ -63,6 +63,12 @@ python -B tests/package_native.py
 
 Use `python3` or `py -3` if necessary. By default the packager reads `target/release/azemu` (Windows: `azemu.exe`) and writes to `target/dist/`. Set `AZEMU_BIN` to a trusted native release build if using a custom Cargo target directory. Use `--output-dir PATH` to change the destination. The packager executes the binary and checks its version against Cargo.toml. It does not compile or cross-compile.
 
+## Phase 3 results
+
+The [native installer run](https://github.com/Juan-Motta/azure-emulator/actions/runs/52669937637) at `2881562` passed on macOS ARM64 and Intel, Ubuntu 24.04 ARM64 and x64, and Windows x64. On each runner, `tests/install_test.py` installed the freshly built archive into a temporary directory containing spaces and ran the installed executable with `--version`. It also verified that an existing file survived both an unrequested overwrite and a corrupt update.
+
+The successful update used simulated HTTP responses with the native archive. The bundle passed SHA-256 verification. GitHub skipped publication, so downloading from a live release remains untested.
+
 ## Phase 2 results
 
 The [main dry run](https://github.com/Juan-Motta/azure-emulator/actions/runs/52668128393) at `f0b68ae` passed the version checks, all five native jobs (macOS and Linux on ARM64 and x64, Windows x64) and bundle verification. The downloaded `release-bundle` contained the five `0.9.0` archives and `SHA256SUMS`. All five hashes also passed an independent `shasum -a 256 -c SHA256SUMS` check on macOS.
