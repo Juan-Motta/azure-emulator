@@ -95,6 +95,19 @@ python -B tests/package_native.py
 
 Use `python3` or `py -3` if necessary. By default the packager reads `target/release/azemu` (Windows: `azemu.exe`) and writes to `target/dist/`. Set `AZEMU_BIN` to a trusted native release build if using a custom Cargo target directory. Use `--output-dir PATH` to change the destination. The packager executes the binary and checks its version against Cargo.toml. It does not compile or cross-compile.
 
+## Phase 4 results
+
+The [Docker and native checks](https://github.com/Juan-Motta/azure-emulator/actions/runs/52673472603) at `cf6ca35` passed on both Linux architectures. Each job built from its native archive, checked the portal configuration, made signed Blob, Queue and Table requests, stopped the container with exit code 0 and read the original blob after recreating the container with the same volume.
+
+| Linux target | Image size reported by Compose | First stop |
+|---|---:|---:|
+| AMD64 | 43.9 MB | 0.33 s |
+| ARM64 | 52.9 MB | 0.25 s |
+
+These are observed local image sizes, not compressed registry transfers. No images or releases were published.
+
+The [first run](https://github.com/Juan-Motta/azure-emulator/actions/runs/52672305879) recovered the blob but took about 10 seconds to stop. A separate ARM64 check reproduced exit 137. Signal handling was enabled only for ephemeral servers; Docker's persistent PID 1 now handles SIGINT and SIGTERM too. The regression test checks the exit code before recreation because data recovery alone cannot prove a clean stop.
+
 ## Phase 3 results
 
 The [native installer run](https://github.com/Juan-Motta/azure-emulator/actions/runs/52669937637) at `2881562` passed on macOS ARM64 and Intel, Ubuntu 24.04 ARM64 and x64, and Windows x64. On each runner, `tests/install_test.py` installed the freshly built archive into a temporary directory containing spaces and ran the installed executable with `--version`. It also verified that an existing file survived both an unrequested overwrite and a corrupt update.
