@@ -122,6 +122,12 @@ python -B tests/package_native.py
 
 Use `python3` or `py -3` if necessary. By default the packager reads `target/release/azemu` (Windows: `azemu.exe`) and writes to `target/dist/`. Set `AZEMU_BIN` to a trusted native release build if using a custom Cargo target directory. Use `--output-dir PATH` to change the destination. The packager executes the binary and checks its version against Cargo.toml. It does not compile or cross-compile.
 
+## Phase 5 results
+
+The [first-run checks](https://github.com/Juan-Motta/azure-emulator/actions/runs/52675471894) at `84f6ccc` passed on macOS and Linux (ARM64 and x64) and Windows x64. The installer tests covered missing bundle guidance, shell quoting, the printed start command and unchanged success output on stdout. Each runner installed its native package and ran `--version`.
+
+A separate macOS ARM64 check ran the suggested command, opened the portal configuration endpoint, read `documents/hello.txt` from the sample fixtures and confirmed that a persistent container survived a restart. The matrix also passed both Linux Docker checks and bundle checksum verification. Publication was skipped.
+
 ## Phase 4 results
 
 The [Docker and native checks](https://github.com/Juan-Motta/azure-emulator/actions/runs/52673472603) at `cf6ca35` passed on both Linux architectures. Each job built from its native archive, checked the portal configuration, made signed Blob, Queue and Table requests, stopped the container with exit code 0 and read the original blob after recreating the container with the same volume.
