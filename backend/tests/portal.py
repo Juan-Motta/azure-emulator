@@ -150,10 +150,11 @@ class Portal(PortalServer):
         self.start()
 
     def test_assets_and_config(self):
+        frontend = Path(__file__).resolve().parents[2] / "frontend"
         for path in ["/", "/app.js", "/api.js", "/blob.js", "/queue.js", "/styles.css",
                      "/table.js", "/table-view.js", "/cosmos.js", "/cosmos-view.js", "/ui.js", "/i18n.js"]:
             data, headers = self.check(200, "GET", path, headers={})
-            self.assertEqual(data, (Path("../frontend") / (path[1:] or "index.html")).read_bytes())
+            self.assertEqual(data, (frontend / (path[1:] or "index.html")).read_bytes())
             self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.check(404, "GET", "/README.md")
         data, _ = self.check(200, "GET", "/api/config", headers={**PORTAL, "Origin": self.urls[3]})

@@ -8,6 +8,8 @@ For phase 6, run the separate [resource probe](resources.md). Compatibility chec
 
 ## Native platform checks (phase 7)
 
+The v1.0 [packaging checks](distribution.md) extend this matrix. Phase 7 results below predate archive testing.
+
 Use the full checkout (the binary embeds the frontend). From `backend/`, use stable Rust, a native C/C++ toolchain, CMake, Python 3.11+ and OpenSSL on PATH. On Windows use the MSVC toolchain and Windows PowerShell for the resource probe. No Azure account, SDK installation or cloud deployment is required for these checks.
 
 Build and test on the target OS:

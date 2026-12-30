@@ -13,7 +13,7 @@ Milestones describe scope, not release promises. Only claim SDK compatibility fo
 | 0.7 · Local identity ([closed locally](v0.7.md)) | [Local roles](identity-probe.md#local-roles) for Key Vault and App Configuration. Verified three SDK stacks, JWT expiry, concurrent access, migration and mixed-service restart with and without identity. |
 | 0.8 · Test tools ([closed locally](v0.8.md)) | [Ephemeral startup](testing.md), dynamic ports, JSON discovery, fixtures for seven services, isolated test commands and deterministic Storage failures. Verified concurrent runs, cleanup, Python SDK retries and mixed-service restart. |
 | 0.9 · Compatibility ([closed locally](v0.9.md)) | [24 SDK scenarios](compatibility.md) passed on macOS across Python, JavaScript and .NET. Verified [native platform checks](compatibility.md#native-platform-checks-phase-7) on macOS, Linux and Windows, [eight resource workloads](v0.9.md#resource-measurements), isolation and restart recovery. |
-| 1.0 · Distribution | Ship documented contracts and native binaries across supported platforms. |
+| 1.0 · Distribution | [Phase 1: native packages](distribution.md). macOS ARM64 verified locally. The other four package checks are pending. Release automation and installation channels follow separately. |
 
 The v0.1 scope is limited to the [documented Blob subset](blob-checks.md), not full Azure parity.
 Before expanding Blob coverage, track SDK gaps, negative tests and memory under concurrent requests. Prioritize staged blocks, streaming, metadata, conditional operations and SAS by observed client needs.
