@@ -142,9 +142,11 @@ for name in ("NO_PROXY", "no_proxy"):
             package.mkdir(parents=True)
             (package / "package.json").write_text('{"version":"1.0.0"}')
             with (patch.object(compatibility, "TESTS", root),
-                  patch.dict(compatibility.CASES, vault=("unused", "@azure/missing-test-package", "unused"))):
+                  patch.dict(compatibility.CASES, vault=("unused", "@azure/missing-test-package", "unused")),
+                  patch.object(compatibility, "run_probe") as run):
                 row = compatibility.check("app-config", "javascript", False, BINARY)
-            self.assertEqual(row["status"], "unavailable")
+                run.assert_not_called()
+            self.assertEqual(row["status"], "unavailable", row)
             self.assertIn("@azure/missing-test-package", row["reason"])
 
     @unittest.skipUnless(os.name == "posix", "executable shell fixture")

@@ -61,7 +61,7 @@ def prepare(service, language, quick):
         }
         """
         result = subprocess.run(["node", "-e", inspect, *packages], cwd=(TESTS / name).parent,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=30 if os.name == "nt" else 10)
         versions = result.stdout.splitlines()
         if result.returncode or len(versions) != len(packages):
             missing = result.stderr.strip()
