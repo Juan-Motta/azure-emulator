@@ -9,8 +9,10 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from compatibility import ROOT, TESTS, binary_path
+from package_native import inspect_binary
 
 
 class NativePackage(unittest.TestCase):
@@ -54,6 +56,13 @@ class NativePackage(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected azemu", result.stderr)
         self.assertFalse(list(self.out.glob("*")))
+
+    def test_windows_rejects_visual_cpp_runtime(self):
+        info = "Machine: IMAGE_FILE_MACHINE_AMD64\n  Name: KERNEL32.dll\n  Name: VCRUNTIME140.dll\n"
+        with (patch.object(sys, "platform", "win32"), patch.object(shutil, "which", return_value="llvm-readobj"),
+              patch("package_native.output", return_value=info)):
+            with self.assertRaisesRegex(SystemExit, "VCRUNTIME140.dll"):
+                inspect_binary("azemu.exe")
 
 
 if __name__ == "__main__":

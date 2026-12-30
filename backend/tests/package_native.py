@@ -39,6 +39,9 @@ def inspect_binary(binary):
         info = output(tool, "--file-headers", "--coff-imports", binary)
         machine = "x86_64" if "IMAGE_FILE_MACHINE_AMD64" in info else ""
         deps = re.findall(r"(?im)^\s*Name: (\S+\.dll)\s*$", info)
+        for lib in deps:
+            if lib.lower().startswith(("vcruntime", "msvcp", "concrt")):
+                raise SystemExit(f"Unexpected Visual C++ runtime dependency: {lib}; rebuild with +crt-static")
         system = "windows"
     else:
         raise SystemExit(f"Unsupported system: {sys.platform}")

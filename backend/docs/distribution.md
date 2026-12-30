@@ -8,7 +8,15 @@ The [Bicep compiler](deployment.md) is optional for Bicep input. This phase does
 
 ## Build and verify
 
-Use the [native build prerequisites](compatibility.md#native-platform-checks-phase-7) and Python 3.11+ with the standard library. From `backend/`:
+Use the [native build prerequisites](compatibility.md#native-platform-checks-phase-7) and Python 3.11+ with the standard library. From `backend/`, **on Windows only**, set these variables in a fresh PowerShell session so the executable does not require a separate Visual C++ runtime installation:
+
+```powershell
+$env:CARGO_BUILD_TARGET = "x86_64-pc-windows-msvc"
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+$env:AZEMU_BIN = "$PWD\target\x86_64-pc-windows-msvc\release\azemu.exe"
+```
+
+Then run on each platform:
 
 ```sh
 cargo build --release --locked --bin azemu

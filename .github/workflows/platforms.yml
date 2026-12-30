@@ -22,15 +22,21 @@ jobs:
       run:
         working-directory: backend
     env:
-      AZEMU_BIN: ${{ github.workspace }}/backend/target/release/azemu${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      AZEMU_BIN: ${{ github.workspace }}/backend/target/release/azemu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - run: rustup default stable
+      - name: Link the Visual C++ runtime statically
+        if: runner.os == 'Windows'
+        run: |
+          "CARGO_BUILD_TARGET=x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+          "AZEMU_BIN=$PWD\target\x86_64-pc-windows-msvc\release\azemu.exe" >> $env:GITHUB_ENV
       - run: openssl version
       - run: cargo build --release --locked
       - run: cargo test --release --locked
