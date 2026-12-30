@@ -6,6 +6,24 @@ In the extracted folder, run `./azemu start --portal` on macOS or Linux, or `.\a
 
 The [Bicep compiler](deployment.md) is optional for Bicep input. Packages do not install certificates. Binaries are not signed or notarized.
 
+## Install azemu
+
+Use [install.py](../install.py) with Python **3.11+** (standard library only). No administrator privileges or PATH edits are needed. Supported targets: macOS and Linux x64/ARM64, Windows x64. Use the portable archive above if you prefer not to install Python.
+
+**Before the first public release**, download and unzip the `release-bundle` artifact from a trusted successful native workflow run. From `backend/`, point the installer to the folder containing `SHA256SUMS` and the archives:
+
+| Platform | Install offline | Verify |
+|---|---|---|
+| macOS / Linux | `python3 install.py --from-dir /path/to/release-bundle` | `"$HOME/.local/bin/azemu" --version` |
+| Windows PowerShell | `py -3 install.py --from-dir C:\path\to\release-bundle` | `& "$HOME\.local\bin\azemu.exe" --version` |
+
+**Once a release is published**, download the [standalone installer](https://github.com/Juan-Motta/azure-emulator/blob/main/backend/install.py), review it and run `python3 install.py` or `py -3 install.py` from its directory. The default is the latest stable release. Use `--version 1.0.0-rc.1` for a specific published version instead. The installer selects the platform from the checksum manifest and downloads only the matching archive at that version. It verifies SHA-256 before unpacking the executable.
+
+- **Start:** replace `--version` in the verification command with `start --portal`. Add the bin directory to PATH yourself if you want to use `azemu` directly.
+- **Customize:** use `--bin-dir PATH` for a writable directory. Use a local filesystem supporting hard links for the first installation.
+- **Update:** stop azemu and repeat the install command with `--force`. This replaces only the executable after verification. Without it, existing installations are preserved.
+- **Uninstall:** remove only `azemu` or `azemu.exe` from the bin directory. The installer never manages your project data or shell profile.
+
 ## Verify a download
 
 Download the archive and `SHA256SUMS` from the **same** [GitHub Release](https://github.com/Juan-Motta/azure-emulator/releases). Before extracting, compare the complete hash with the line for the exact filename. Replace the example version with the downloaded version:
