@@ -2,7 +2,7 @@
 
 A development-only Azure emulator for small block blobs, queues, tables, App Configuration key-values and Key Vault secrets, plus Cosmos DB for NoSQL and persistent Service Bus queues. Blob starts by default; opt into Queue and Table individually or use `--portal` for all three.
 
-- [Native packages](docs/distribution.md) · build, verify and run a portable archive without a checkout
+- [Native packages and releases](docs/distribution.md) · verify SHA-256 checksums, run a portable archive or prepare a release
 - [v0.9 integrated validation](docs/v0.9.md) · SDK versions, regression results and resource measurements
 - [Compatibility runner](docs/compatibility.md) · three Storage REST checks and 24 SDK checks across Python, JavaScript and .NET
 - [Resource measurements](docs/resources.md) · startup, peak RSS, CPU and request timings for eight local workloads

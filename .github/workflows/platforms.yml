@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
     paths-ignore:
       - '**/*.md'
 
@@ -11,7 +12,23 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -B backend/tests/release_test.py
+      - if: github.ref_type == 'tag'
+        run: python -B backend/tests/release.py --tag "$GITHUB_REF_NAME"
+
   platform:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -54,3 +71,60 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  bundle:
+    needs: platform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: azemu-*
+          path: artifacts
+      - run: python -B backend/tests/release.py --artifacts artifacts
+      - run: sha256sum --check --strict SHA256SUMS
+        working-directory: bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-bundle
+          path: bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: bundle
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-bundle
+          path: bundle
+      - run: sha256sum --check --strict SHA256SUMS
+        working-directory: bundle
+      - name: Create GitHub Release
+        working-directory: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Tag no longer points to the tested commit" >&2
+            exit 1
+          fi
+          set -- --verify-tag --generate-notes
+          if [[ "$tag" == *-* ]]; then
+            set -- "$@" --prerelease --latest=false
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "$@" SHA256SUMS azemu-*.tar.gz azemu-*.zip

@@ -1,10 +1,30 @@
-# Native packages · v1.0 phase 1
+# Native packages and releases · v1.0
 
 Extract the archive for your OS and CPU. It contains one folder with the executable and the MIT license. The portal is embedded. No checkout, Rust, Python, Node.js, Docker or Azure account is needed to run local Storage.
 
 In the extracted folder, run `./azemu start --portal` on macOS or Linux, or `.\azemu.exe start --portal` in Windows PowerShell. Open the printed portal URL (default: http://127.0.0.1:8080). Stop with Ctrl+C. Data is written to `.azemu` in the working directory. Use `--data-dir` outside the extracted folder to keep it across upgrades.
 
-The [Bicep compiler](deployment.md) is optional for Bicep input. This phase does not install certificates, sign or notarize binaries, or publish GitHub Releases.
+The [Bicep compiler](deployment.md) is optional for Bicep input. Packages do not install certificates. Binaries are not signed or notarized.
+
+## Verify a download
+
+Download the archive and `SHA256SUMS` from the **same** [GitHub Release](https://github.com/Juan-Motta/azure-emulator/releases). Before extracting, compare the complete hash with the line for the exact filename. Replace the example version with the downloaded version:
+
+- Linux: `sha256sum azemu-1.0.0-linux-x64.tar.gz`
+- macOS: `shasum -a 256 azemu-1.0.0-macos-arm64.tar.gz`
+- PowerShell: `Get-FileHash .\azemu-1.0.0-windows-x64.zip -Algorithm SHA256`
+
+Ignore letter case, not missing digits. Do not run the binary if the hash differs. Checksums detect corruption; they do not authenticate the publisher.
+
+## Release automation
+
+1. Set `[package].version` in `backend/Cargo.toml`, update `backend/Cargo.lock` with Cargo and commit both. Use SemVer without build metadata. The workflow never bumps versions.
+2. Inspect the **Native platform checks** run on `main` or use **Run workflow**. Both are dry runs. The `release-bundle` artifact contains the five tested archives and a sorted `SHA256SUMS` for seven days. Extract the artifact and run `sha256sum --check --strict SHA256SUMS` on Linux.
+3. To publish, push a **new** tag matching the reviewed commit's version exactly, prefixed with `v`. For example, `v1.0.0-rc.1` creates a prerelease excluded from Latest; `v1.0.0` creates a stable release. Restrict creation and modification of `v*` tags to trusted maintainers.
+
+A mismatched tag stops before compilation. The tag run rebuilds and tests all five targets, rejects missing, empty, duplicate or unexpected archives, then verifies the checksums. Only the publish job can write repository contents. It checks the hashes again and checks the tag against the tested commit before creating the release with generated notes. Manual runs, tag updates and deletions do not publish. If publication fails, inspect existing drafts and assets before retrying; the workflow does not replace releases.
+
+From `backend/`, run `python -B tests/release_test.py` offline. To rehearse with real artifacts, extract each native CI artifact into a separate subdirectory of `artifacts/` and run `python -B tests/release.py --artifacts artifacts --output-dir bundle`. The destination must not exist. Add `--tag vX.Y.Z` to check a proposed tag without creating it.
 
 ## Build and verify
 
