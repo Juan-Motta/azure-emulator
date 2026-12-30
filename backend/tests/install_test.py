@@ -3,6 +3,7 @@ import hashlib
 import io
 from pathlib import Path
 import platform
+import shlex
 import subprocess
 import tomllib
 import sys
@@ -16,6 +17,13 @@ import install
 
 
 class Installer(unittest.TestCase):
+    def test_start_command(self):
+        self.assertEqual(install.start_command(r"C:\Jane's files\azemu.exe", True),
+                         r"& 'C:\Jane''s files\azemu.exe' start --portal --ephemeral")
+        path = "/my bin/Jo's $test/azemu"
+        self.assertEqual(shlex.split(install.start_command(path, False)),
+                         [path, "start", "--portal", "--ephemeral"])
+
     def test_matrix(self):
         for system, cpu, expected in (
             ("Darwin", "arm64", "macos-arm64.tar.gz"),
@@ -48,9 +56,17 @@ class Installer(unittest.TestCase):
                     [sys.executable, "-B", ROOT / "install.py", "--from-dir", folder,
                      "--bin-dir", dest, *args], cwd=folder, capture_output=True, text=True, timeout=30)
 
+            missing = run("--from-dir", dest)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("release-bundle", missing.stderr)
+            self.assertFalse(dest.exists())
+
             result = run()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(str(binary), result.stdout)
+            self.assertEqual(result.stdout, f"Installed azemu {version} at {binary}\n")
+            self.assertIn(install.start_command(str(binary), sys.platform == "win32"), result.stderr)
+            self.assertIn("fourth URL", result.stderr)
+            self.assertFalse((folder / ".azemu").exists())
             self.assertEqual(subprocess.check_output([binary, "--version"], cwd=folder, text=True,
                                                      timeout=10).strip(), f"azemu {version}")
             binary.write_bytes(b"old")

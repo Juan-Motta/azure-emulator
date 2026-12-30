@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import sys
 import tarfile
@@ -23,10 +24,21 @@ def target(system, machine):
     return f"{os_name}-{cpu}" + (".zip" if os_name == "windows" else ".tar.gz")
 
 
+def start_command(path, windows):
+    if windows:
+        executable = "& '" + path.replace("'", "''") + "'"
+    else:
+        executable = shlex.quote(path)
+    return f"{executable} start --portal --ephemeral"
+
 
 def fetch(folder, version, name):
     if folder is not None:
-        return (folder / name).open("rb")
+        try:
+            return (folder / name).open("rb")
+        except (FileNotFoundError, NotADirectoryError) as error:
+            raise ValueError(f"Missing {name}. Point --from-dir to the extracted release-bundle "
+                             "folder containing SHA256SUMS and the native archive.") from error
     path = f"download/v{version}" if version else "latest/download"
     return urlopen(f"{RELEASES}/{path}/{name}", timeout=60)
 
@@ -81,14 +93,21 @@ def install(dest, folder, version, force):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Requires Python 3.11+. "
+                                     "Prints a temporary portal start command without running it.")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--version", help="Exact version without v (default: latest stable)")
-    source.add_argument("--from-dir", type=Path, help="Local directory with SHA256SUMS and the archive")
+    source.add_argument("--from-dir", type=Path, help="Extracted release-bundle with SHA256SUMS and the archive")
     parser.add_argument("--bin-dir", type=Path, default=Path.home() / ".local/bin", help="Default: ~/.local/bin")
     parser.add_argument("--force", action="store_true", help="Replace an existing executable")
     args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        parser.error("Use Python 3.11 or newer, or extract the native archive without the installer.")
     try:
         install(args.bin_dir, args.from_dir, args.version, args.force)
     except (OSError, ValueError, KeyError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
         parser.error(str(error))
+    command = start_command(str((args.bin_dir / EXE).absolute()), sys.platform == "win32")
+    print(f"Try Storage with temporary data:\n  {command}\n"
+          "Open the fourth URL (portal). Ctrl+C stops the server and discards the data.\n"
+          "To keep data in .azemu, run from your project without --ephemeral.", file=sys.stderr)

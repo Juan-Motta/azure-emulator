@@ -2,6 +2,18 @@
 
 A development-only Azure emulator for small block blobs, queues, tables, App Configuration key-values and Key Vault secrets, plus Cosmos DB for NoSQL and persistent Service Bus queues. Blob starts by default; opt into Queue and Table individually or use `--portal` for all three.
 
+## First run
+
+[Start without Rust](../README.md#try-storage-without-saving-data) or, from `backend/` with a Rust 2024 toolchain and the [native build prerequisites](docs/compatibility.md#native-platform-checks-phase-7), try the sample workspace:
+
+```sh
+cargo run --locked -- start --portal --ephemeral --fixtures examples/fixtures.json
+```
+
+Open the fourth URL. Look for `documents/hello.txt` in Blob Storage, two messages in `orders` and one row in `Customers`. Ctrl+C stops the session. [Keep data or change ports](docs/distribution.md#first-run).
+
+## Guides
+
 - [Docker and Compose](docs/distribution.md#docker-and-compose) · run the portal and Storage from a native Linux archive
 - [Install azemu](docs/distribution.md#install-azemu) · macOS, Linux and Windows, from a release or offline bundle
 - [Native packages and releases](docs/distribution.md) · verify SHA-256 checksums, run a portable archive or prepare a release
@@ -47,11 +59,7 @@ Read one JSON line for the Blob, Queue, Table and portal URLs. Each run uses a f
 
 ### Start with sample data
 
-```sh
-cargo run --locked -- start --ephemeral --fixtures examples/fixtures.json --portal
-```
-
-Open the fourth URL to see a blob, two queue messages and a table entity. Restart the same command to restore the initial data. See [Storage fixtures](docs/testing.md#storage-fixtures) for the JSON format and template support.
+Run the [first-run command](#first-run) again to restore the initial data from [fixtures.json](examples/fixtures.json). See [Storage fixtures](docs/testing.md#storage-fixtures) for the JSON format and template support.
 
 For HTTPS tests, [seed App Configuration and Key Vault](docs/testing.md#app-configuration-and-key-vault-fixtures) with settings, secrets and local references. The [Cosmos DB fixture](docs/testing.md#cosmos-db-fixtures) creates a database, a container and two documents in different partitions.
 

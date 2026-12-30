@@ -1,8 +1,35 @@
 # Native packages and releases · v1.0
 
-Extract the archive for your OS and CPU. It contains one folder with the executable and the MIT license. The portal is embedded. No checkout, Rust, Python, Node.js, Docker or Azure account is needed to run local Storage.
+## Get the package
 
-In the extracted folder, run `./azemu start --portal` on macOS or Linux, or `.\azemu.exe start --portal` in Windows PowerShell. Open the printed portal URL (default: http://127.0.0.1:8080). Stop with Ctrl+C. Data is written to `.azemu` in the working directory. Use `--data-dir` outside the extracted folder to keep it across upgrades.
+The portable executable includes the portal. No Python, Rust, Node.js, Docker or Azure account is required to run it.
+
+- **Before a public release:** open [Native platform checks](https://github.com/Juan-Motta/azure-emulator/actions/workflows/platforms.yml), select a successful trusted `main` run and download **release-bundle** from Artifacts. Extract the outer ZIP first. You should see `SHA256SUMS` and five archives. CI artifacts expire after seven days. If unavailable, [build from source](../README.md#first-run).
+- **For a published version:** download `SHA256SUMS` and the matching archive from the [same release](https://github.com/Juan-Motta/azure-emulator/releases).
+
+| Computer | Archive ends in |
+|---|---|
+| Mac with Apple Silicon / Intel | `macos-arm64.tar.gz` / `macos-x64.tar.gz` |
+| Linux ARM64 / x86-64 | `linux-arm64.tar.gz` / `linux-x64.tar.gz` |
+| Windows x64 | `windows-x64.zip` |
+
+[Verify the SHA-256 checksum](#verify-a-download), then extract the **native archive** and open the folder containing `azemu` or `azemu.exe` and `LICENSE`. Alternatively, [install for your user](#install-azemu) directly from the bundle. The installer verifies the selected archive itself.
+
+## First run
+
+No configuration file is required. Run from the extracted directory. On PowerShell replace `./azemu` with `.\azemu.exe`; after installation use the executable path printed by the installer.
+
+| Goal | Command | What to expect |
+|---|---|---|
+| Try without saving | `./azemu start --portal --ephemeral` | Free ports and temporary storage. Ctrl+C discards changes. |
+| Keep a workspace | `./azemu start --portal --data-dir "$HOME/azemu-data"` | Reuse this folder across restarts and upgrades. |
+| Use a different portal port | `./azemu start --portal --portal-port 8090 --data-dir "$HOME/azemu-data"` | Storage ports stay unchanged. |
+
+Open the **fourth URL** as printed, using `127.0.0.1` rather than `localhost`. Persistent defaults are Blob **10000**, Queue **10001**, Table **10002** and portal **8080**. Without `--data-dir`, persistent data goes in `.azemu` under the current working directory. Without `--portal`, only Blob starts by default.
+
+**Check persistence:** create a container in a persistent workspace, stop with Ctrl+C and repeat the same command. The container should still be listed. Use **Connections** in the portal for the current development connection string.
+
+**Address already in use?** Stop the previous instance or set the conflicting listener's port to `0` with `--port` (Blob), `--queue-port`, `--table-port` or `--portal-port`. Use the newly printed URLs. Do not combine `--ephemeral` with `--data-dir`.
 
 The [Bicep compiler](deployment.md) is optional for Bicep input. Packages do not install certificates. Binaries are not signed or notarized.
 
@@ -10,7 +37,7 @@ The [Bicep compiler](deployment.md) is optional for Bicep input. Packages do not
 
 Use [install.py](../install.py) with Python **3.11+** (standard library only). No administrator privileges or PATH edits are needed. Supported targets: macOS and Linux x64/ARM64, Windows x64. Use the portable archive above if you prefer not to install Python.
 
-**Before the first public release**, download and unzip the `release-bundle` artifact from a trusted successful native workflow run. From `backend/`, point the installer to the folder containing `SHA256SUMS` and the archives:
+From the directory containing `install.py`, point the installer to the [extracted bundle](#get-the-package). Replace the example path with the directory containing `SHA256SUMS`, not the ZIP file or the extracted executable.
 
 | Platform | Install offline | Verify |
 |---|---|---|
@@ -19,7 +46,7 @@ Use [install.py](../install.py) with Python **3.11+** (standard library only). N
 
 **Once a release is published**, download the [standalone installer](https://github.com/Juan-Motta/azure-emulator/blob/main/backend/install.py), review it and run `python3 install.py` or `py -3 install.py` from its directory. The default is the latest stable release. Use `--version 1.0.0-rc.1` for a specific published version instead. The installer selects the platform from the checksum manifest and downloads only the matching archive at that version. It verifies SHA-256 before unpacking the executable.
 
-- **Start:** replace `--version` in the verification command with `start --portal`. Add the bin directory to PATH yourself if you want to use `azemu` directly.
+- **Start:** copy the printed command into your terminal (PowerShell on Windows). It uses the full path and temporary storage. The installer never starts the server or edits PATH. For persistent data see [First run](#first-run).
 - **Customize:** use `--bin-dir PATH` for a writable directory. Use a local filesystem supporting hard links for the first installation.
 - **Update:** stop azemu and repeat the install command with `--force`. This replaces only the executable after verification. Without it, existing installations are preserved.
 - **Uninstall:** remove only `azemu` or `azemu.exe` from the bin directory. The installer never manages your project data or shell profile.
@@ -28,7 +55,7 @@ Use [install.py](../install.py) with Python **3.11+** (standard library only). N
 
 Run Blob, Queue, Table and the embedded portal with Docker Engine (Linux containers), BuildKit and Compose v2 or later. There is no published image to pull. Build from the same **Linux archive** used by the native installer, even on a Mac or Windows host.
 
-1. From a trusted build **including `start --docker`**, download the [release bundle](#release-automation) and [verify the archive](#verify-a-download). Older packages without this flag will not work. Use `linux-x64` for AMD64 or `linux-arm64` for ARM64. On Linux you can also [build the package locally](#build-and-verify).
+1. From a trusted build **including `start --docker`**, download the [release bundle](#get-the-package) and [verify the archive](#verify-a-download). Older packages without this flag will not work. Use `linux-x64` for AMD64 or `linux-arm64` for ARM64. On Linux you can also [build the package locally](#build-and-verify).
 2. From `backend/`, put the matching `azemu-<version>-linux-<arch>.tar.gz` in `target/dist/` without unpacking it. Keep only one version for that architecture. The first build needs access to the public Distroless base image.
 3. Run the following commands and open **http://127.0.0.1:8080**. Use the exact address, not `localhost`, because the portal validates Host and Origin.
 
@@ -58,7 +85,7 @@ The Linux CI jobs run `python -B tests/docker_test.py` after packaging. The chec
 
 ## Verify a download
 
-Download the archive and `SHA256SUMS` from the **same** [GitHub Release](https://github.com/Juan-Motta/azure-emulator/releases). Before extracting, compare the complete hash with the line for the exact filename. Replace the example version with the downloaded version:
+Use the archive and `SHA256SUMS` from the **same** release or CI bundle. Before extracting, compare the complete hash with the line for the exact filename. Replace the example version with the downloaded version:
 
 - Linux: `sha256sum azemu-1.0.0-linux-x64.tar.gz`
 - macOS: `shasum -a 256 azemu-1.0.0-macos-arm64.tar.gz`
