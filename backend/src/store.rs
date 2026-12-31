@@ -83,6 +83,7 @@ pub async fn container_info(
         .await
 }
 
+#[derive(Default)]
 pub struct ContentProperties {
     pub mime: String,
     pub encoding: Option<String>,
@@ -126,6 +127,26 @@ pub async fn put(
     name: &str,
     upload: Upload<'_>,
 ) -> sqlx::Result<Put> {
+    if insert_blob(db, container, generation, name, &upload).await? {
+        return Ok(Put::Stored);
+    }
+    if !upload.overwrite
+        && container_info(db, container)
+            .await?
+            .is_some_and(|(_, tag)| tag == generation)
+    {
+        return Ok(Put::AlreadyExists);
+    }
+    Ok(Put::MissingContainer)
+}
+
+pub(crate) async fn insert_blob<'a>(
+    db: impl sqlx::SqliteExecutor<'a>,
+    container: &str,
+    generation: &str,
+    name: &str,
+    upload: &Upload<'_>,
+) -> sqlx::Result<bool> {
     // Container ETags never change within a generation. Check inside the write,
     // after receiving the body, so an old upload cannot target a replacement.
     let result = sqlx::query(
@@ -151,17 +172,7 @@ pub async fn put(
     .bind(upload.overwrite)
     .execute(db)
     .await?;
-    if result.rows_affected() == 1 {
-        return Ok(Put::Stored);
-    }
-    if !upload.overwrite
-        && container_info(db, container)
-            .await?
-            .is_some_and(|(_, tag)| tag == generation)
-    {
-        return Ok(Put::AlreadyExists);
-    }
-    Ok(Put::MissingContainer)
+    Ok(result.rows_affected() == 1)
 }
 
 #[derive(Clone, Copy)]

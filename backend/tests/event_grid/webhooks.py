@@ -16,6 +16,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "config"))
 from probe import certificate, run
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rest import server, signed
 
 binary = Path(sys.argv[1]).resolve()
 work = Path.cwd()
@@ -98,7 +100,7 @@ class Receiver(BaseHTTPRequestHandler):
         received.put((self.path, body))
         if self.path == "/reader":
             assert resume_read.wait(5)
-        self.send_response(204)
+        self.send_response(400 if self.path == "/reject" else 204)
         self.end_headers()
 
 
@@ -135,10 +137,11 @@ def publish(conn, events, key="orders-key", media="application/json"):
     response.read()
 
 
-def wait_for_ack(name, sequence, directory=".azemu"):
+def wait_for_ack(name, sequence, directory=".azemu", topic=None):
     for _ in range(100):
         with closing(sqlite3.connect(Path(directory) / "blob.sqlite")) as db:
-            row = db.execute("SELECT cursor FROM event_grid_subscriptions WHERE name=?", (name,)).fetchone()
+            row = db.execute("SELECT cursor FROM event_grid_subscriptions WHERE name=? AND (? IS NULL OR topic=?)",
+                             (name, topic, topic)).fetchone()
         if row == (sequence,):
             return
         time.sleep(.05)
@@ -148,6 +151,89 @@ def wait_for_ack(name, sequence, directory=".azemu"):
 def configure(url, *names):
     hooks = [dict(name=name, endpoint=f"{url}/{name}") for name in names]
     path.write_text(json.dumps([dict(grid, subscriptions=hooks)]))
+
+
+template = ["--template", Path(__file__).resolve().parents[2] / "examples/template.json"]
+
+
+def legacy_subscription():
+    with receiver(False) as url:
+        configure(url, "legacy")
+        options = ["--data-dir", "legacy"]
+        with start(*options, *config) as conn:
+            publish(conn, [order])
+            assert received.get(timeout=5)[0] == "/legacy"
+            wait_for_ack("legacy", 1, "legacy")
+        with closing(sqlite3.connect("legacy/blob.sqlite")) as db:
+            db.executescript("""
+                ALTER TABLE event_grid_subscriptions DROP COLUMN filter;
+                ALTER TABLE event_grid_subscriptions DROP COLUMN dead_letter_container;
+            """)
+        with start(*options, *config) as conn:
+            publish(conn, [dict(order, id="after")])
+            assert received.get(timeout=5)[1][0]["id"] == "after"
+            wait_for_ack("legacy", 2, "legacy")
+
+
+def filters_and_dead_letters():
+    with receiver(False) as url:
+        options = ["--data-dir", "filtered"]
+        hook = dict(name="reject", endpoint=url+"/reject", deadLetterContainer="documents",
+                    filter=dict(includedEventTypes=["Created", "Updated"],
+                                subjectBeginsWith="/ORD", subjectEndsWith="ERS"))
+        strict = dict(name="strict", endpoint=url+"/strict",
+                      filter=dict(subjectBeginsWith="/ORD", isSubjectCaseSensitive=True))
+        cloud = dict(name="alerts", key="alerts-key", schema="CloudEvent",
+                     subscriptions=[dict(hook, filter=dict(includedEventTypes=["High"], subjectEndsWith=".txt"))])
+        path.write_text(json.dumps([dict(grid, subscriptions=[hook, strict]), cloud]))
+        assert subprocess.run([*args, *options, *config], capture_output=True, timeout=5).returncode == 1
+        with start(*options, *template, *config) as conn:
+            publish(conn, [dict(order, eventType="Deleted"), dict(order, subject="/other"),
+                           dict(order, subject="/orders/2"), order])
+            dest, batch = received.get(timeout=5)
+            assert dest == "/reject" and batch[0]["id"] == "one" and batch[0]["eventType"] == "Created"
+            wait_for_ack("strict", 4, "filtered")
+            wait_for_ack("reject", 4, "filtered", "orders")
+        with start(*options, *config) as conn:
+            publish(conn, [dict(order, subject="/ORD/new")])
+            assert received.get(timeout=5)[0] == "/strict"
+            wait_for_ack("strict", 5, "filtered")
+            wait_for_ack("reject", 5, "filtered", "orders")
+        with start(*options) as conn, closing(sqlite3.connect("filtered/blob.sqlite")) as db:
+            db.execute("CREATE TRIGGER fail BEFORE INSERT ON blobs BEGIN SELECT RAISE(ABORT,'blob'); END")
+            match = dict(alert, subject="a.txt")
+            publish(conn, [alert, match], "alerts-key", "application/cloudevents-batch+json")
+            assert received.get(timeout=5) == ("/reject", match)
+            time.sleep(.25)
+            assert db.execute("SELECT cursor FROM event_grid_subscriptions WHERE topic='alerts'").fetchone() == (6,)
+            db.execute("DROP TRIGGER fail")
+            wait_for_ack("reject", 7, "filtered", "alerts")
+            rows = db.execute("SELECT name,data FROM blobs WHERE container='documents' ORDER BY name").fetchall()
+            assert len(rows) == 2 and received.empty()
+            assert rows[0][0].startswith("alerts/reject/") and rows[1][0].startswith("orders/reject/")
+            ce, eg = (json.loads(data)[0] for _, data in rows)
+            assert ce["deliveryattempts"] == 1 and ce["id"] == "alert"
+            assert eg["deliveryAttempts"] == 1 and eg["data"] == order["data"]
+            assert eg["lastDeliveryOutcome"] == "BadRequest"
+        os.environ["AZEMU_BIN"] = str(binary)
+        with server("filtered") as client:
+            for name, data in rows:
+                resource, headers = signed("GET", "/" + name, resource="documents")
+                client.request("GET", resource, headers=headers)
+                response = client.getresponse()
+                assert response.status == 200 and response.getheader("Content-Type") == "application/json"
+                assert response.read() == data
+        hook["filter"] = {}
+        path.write_text(json.dumps([dict(grid, subscriptions=[hook])]))
+        assert subprocess.run([*args, *options, *config], capture_output=True, timeout=5).returncode == 1
+
+        hook["filter"] = dict(includedEventTypes=["*"], subjectEndsWith="È.TXT")
+        path.write_text(json.dumps([dict(grid, subscriptions=[hook])]))
+        with start("--data-dir", "unicode", *template, *config) as conn:
+            publish(conn, [dict(order, id=str(i), subject=s)
+                           for i, s in enumerate(["", ".txt", "àè.txt", "àÈ.txt"])])
+            wait_for_ack("reject", 4, "unicode")
+            assert received.get_nowait()[1][0]["id"] == "3" and received.empty()
 
 
 def checkpoint_failure():
@@ -188,8 +274,9 @@ def read_failure():
 
 def retry_policy():
     with receiver(False) as url:
-        configure(url, "policy")
-        with start(*config, "--data-dir", "policy") as conn:
+        path.write_text(json.dumps([dict(grid, subscriptions=[
+            dict(name="policy", endpoint=url+"/policy", deadLetterContainer="documents")])]))
+        with start(*config, *template, "--data-dir", "policy") as conn:
             permanent = [400, 401, 403, 413]
             publish(conn, [dict(order, id=str(code)) for code in permanent + [429, 204]])
             for code in permanent:
@@ -200,6 +287,10 @@ def retry_policy():
                 assert cur[2] - prev[2] >= delay - .1
             assert attempts.get(timeout=5)[:2] == (204, 1)
             wait_for_ack("policy", 6, "policy")
+            with closing(sqlite3.connect("policy/blob.sqlite")) as db:
+                failures = [json.loads(row[0])[0] for row in db.execute("SELECT data FROM blobs ORDER BY rowid")]
+                assert [e["deliveryAttempts"] for e in failures] == [1, 1, 1, 1, 4]
+                assert failures[-1]["deadLetterReason"] == "MaxDeliveryAttemptsExceeded"
 
 
 def port_reuse():
@@ -227,6 +318,8 @@ with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
     alert = dict(id="alert", type="High", source="/alerts", specversion="1.0")
     grid = dict(name="orders", key="orders-key", schema="EventGrid")
     path = Path("topics.json")
+    legacy_subscription()
+    filters_and_dead_letters()
     checkpoint_failure()
     read_failure()
     retry_policy()
@@ -287,7 +380,8 @@ with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
             for schema in ("EventGrid", "CloudEvent"):
                 os.environ["PROBE_SCHEMA"] = schema
                 topic = dict(grid, schema=schema, key="local-key",
-                             subscriptions=[dict(name="sdk", endpoint=https + "/sdk")])
+                             subscriptions=[dict(name="sdk", endpoint=https + "/sdk",
+                                                 filter=dict(includedEventTypes=["Order.Created"]))])
                 path.write_text(json.dumps([topic]))
                 with start(*config, *ca, "--data-dir", schema) as conn, chdir(work):
                     run(str(conn.port), root)

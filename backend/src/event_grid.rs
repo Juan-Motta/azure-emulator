@@ -71,6 +71,17 @@ pub async fn init(
     )
     .execute(&mut *tx)
     .await?;
+    let legacy: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('event_grid_subscriptions') WHERE name='filter')",
+    ).fetch_one(&mut *tx).await?;
+    if legacy {
+        sqlx::raw_sql(
+            "ALTER TABLE event_grid_subscriptions ADD COLUMN filter TEXT NOT NULL DEFAULT '{}';
+             ALTER TABLE event_grid_subscriptions ADD COLUMN dead_letter_container TEXT;",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     for topic in topics {
         let name = topic.name.to_ascii_lowercase();
         if !(3..=50).contains(&name.len())

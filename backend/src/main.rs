@@ -142,7 +142,7 @@ struct Start {
     /// Serve Event Grid custom topics over HTTPS (0 selects an available port)
     #[arg(long, requires_all = ["tls_cert", "tls_key"])]
     event_grid_port: Option<u16>,
-    /// Create missing Event Grid topics from a local JSON file
+    /// Create Event Grid topics and webhook subscriptions with optional filters and dead-letter containers from JSON
     #[arg(long, requires = "event_grid_port", value_name = "FILE")]
     event_grid_topics: Option<PathBuf>,
     /// PEM CA certificate for local HTTPS Event Grid webhooks

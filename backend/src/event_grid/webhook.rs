@@ -1,5 +1,6 @@
 //! One independent, ordered delivery cursor per local subscription.
 use crate::config_tls::unique;
+use crate::{blob, store};
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode, Uri},
@@ -7,7 +8,7 @@ use axum::{
 use futures_util::future::join_all;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{SqliteConnection, SqlitePool};
 use std::{io, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
@@ -31,11 +32,48 @@ const MAX_HOOKS: usize = 64;
 const MAX_ATTEMPTS: u32 = 4;
 const VALIDATION_TTL: Duration = Duration::from_secs(5);
 
+#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct Filter {
+    included_event_types: Vec<String>,
+    subject_begins_with: String,
+    subject_ends_with: String,
+    is_subject_case_sensitive: bool,
+}
+
+impl Filter {
+    fn matches(&self, kind: &str, subject: &str) -> bool {
+        if !self.included_event_types.is_empty()
+            && !self
+                .included_event_types
+                .iter()
+                .any(|t| t == "*" || t.eq_ignore_ascii_case(kind))
+        {
+            return false;
+        }
+        let prefix = &self.subject_begins_with;
+        let suffix = &self.subject_ends_with;
+        if self.is_subject_case_sensitive {
+            return subject.starts_with(prefix) && subject.ends_with(suffix);
+        }
+        subject
+            .get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+            && subject
+                .get(subject.len().saturating_sub(suffix.len())..)
+                .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
     name: String,
     endpoint: String,
+    #[serde(default)]
+    filter: Filter,
+    #[serde(rename = "deadLetterContainer")]
+    dead_letter_container: Option<String>,
 }
 
 impl Definition {
@@ -46,15 +84,38 @@ impl Definition {
         {
             return Err("invalid Event Grid subscription name".into());
         }
+        if self
+            .filter
+            .included_event_types
+            .iter()
+            .any(|t| t.trim().is_empty())
+        {
+            return Err("invalid Event Grid event type filter".into());
+        }
+        if let Some(container) = &self.dead_letter_container
+            && sqlx::query("SELECT 1 FROM containers WHERE name=?")
+                .bind(container)
+                .fetch_optional(&mut *db)
+                .await?
+                .is_none()
+        {
+            return Err("missing Event Grid dead-letter container".into());
+        }
+        let filter = if self.filter == Filter::default() {
+            "{}".to_owned()
+        } else {
+            serde_json::to_string(&self.filter)?
+        };
         // A new subscription starts at the tail. Reapplying it never moves its cursor.
         let result = sqlx::query(
-            "INSERT INTO event_grid_subscriptions(topic,name,endpoint,cursor)
-             VALUES (?1,?2,?3,COALESCE((SELECT MAX(sequence) FROM event_grid_events WHERE topic=?1),0))
+            "INSERT INTO event_grid_subscriptions(topic,name,endpoint,filter,dead_letter_container,cursor)
+             VALUES (?1,?2,?3,?4,?5,COALESCE((SELECT MAX(sequence) FROM event_grid_events WHERE topic=?1),0))
              ON CONFLICT(topic,name) DO UPDATE SET endpoint=excluded.endpoint
-             WHERE endpoint=excluded.endpoint",
-        ).bind(topic).bind(name).bind(self.endpoint).execute(db).await?;
+             WHERE endpoint=excluded.endpoint AND filter=excluded.filter
+               AND dead_letter_container IS excluded.dead_letter_container",
+        ).bind(topic).bind(name).bind(self.endpoint).bind(filter).bind(self.dead_letter_container).execute(db).await?;
         if result.rows_affected() == 0 {
-            return Err("conflicting Event Grid subscription endpoint".into());
+            return Err("conflicting Event Grid subscription definition".into());
         }
         Ok(())
     }
@@ -65,6 +126,8 @@ pub struct Hook {
     name: String,
     cloud: bool,
     cursor: i64,
+    filter: Filter,
+    dead_letter_container: Option<String>,
     uri: Uri,
     port: u16,
     tls: Option<TlsConnector>,
@@ -81,8 +144,8 @@ pub(super) async fn load(db: &mut SqliteConnection, ca: Option<&Path>) -> crate:
     } else {
         None
     };
-    let rows = sqlx::query_as::<_, (String, String, bool, i64, String)>(
-        "SELECT s.topic,s.name,t.cloud,s.cursor,s.endpoint FROM event_grid_subscriptions s
+    let rows = sqlx::query_as::<_, (String, String, bool, i64, String, String, Option<String>)>(
+        "SELECT s.topic,s.name,t.cloud,s.cursor,s.endpoint,s.filter,s.dead_letter_container FROM event_grid_subscriptions s
          JOIN event_grid_topics t ON t.name=s.topic LIMIT ?",
     )
     .bind((MAX_HOOKS + 1) as i64)
@@ -92,7 +155,7 @@ pub(super) async fn load(db: &mut SqliteConnection, ca: Option<&Path>) -> crate:
         return Err("at most 64 local Event Grid subscriptions are supported".into());
     }
     let mut hooks = Vec::new();
-    for (topic, name, cloud, cursor, endpoint) in rows {
+    for (topic, name, cloud, cursor, endpoint, filter, dead_letter_container) in rows {
         let invalid = "expected a loopback webhook URL with explicit port";
         let uri: Uri = endpoint.parse().map_err(|_| invalid)?;
         let port = uri.port_u16().filter(|p| *p != 0).ok_or(invalid)?;
@@ -114,6 +177,8 @@ pub(super) async fn load(db: &mut SqliteConnection, ca: Option<&Path>) -> crate:
             name,
             cloud,
             cursor,
+            filter: serde_json::from_str(&filter)?,
+            dead_letter_container,
             uri,
             port,
             tls,
@@ -168,23 +233,29 @@ impl Hook {
     async fn run(mut self, db: &SqlitePool, mut changes: watch::Receiver<()>) {
         let topic_id = self.topic_id();
         let mut validated = Some(self.validate().await);
+        let filtered = self.filter != Filter::default();
         let mut attempt = 1;
         loop {
-            let next: Option<(i64, String)> = retry_sql(async || {
+            let next: Option<(i64, String, Option<String>, Option<String>)> = retry_sql(async || {
                 sqlx::query_as(
                     "SELECT sequence, CASE WHEN ? THEN body ELSE
                          json_array(json_insert(body, '$.topic', ?, '$.metadataVersion', '1', '$.dataVersion', ''))
-                     END FROM event_grid_events
+                     END, CASE WHEN ? THEN json_extract(body, ?) END,
+                     CASE WHEN ? THEN json_extract(body, '$.subject') END
+                     FROM event_grid_events
                      WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 1",
                 )
                 .bind(self.cloud)
                 .bind(&topic_id)
+                .bind(filtered)
+                .bind(if self.cloud { "$.type" } else { "$.eventType" })
+                .bind(filtered)
                 .bind(&self.topic)
                 .bind(self.cursor)
                 .fetch_optional(db)
                 .await
             }).await;
-            let Some((sequence, body)) = next else {
+            let Some((sequence, body, kind, subject)) = next else {
                 // A publisher can disconnect between SQLite commit and notification.
                 if matches!(
                     timeout(Duration::from_secs(30), changes.changed()).await,
@@ -194,6 +265,15 @@ impl Hook {
                 }
                 continue;
             };
+            if filtered
+                && !self.filter.matches(
+                    kind.as_deref().unwrap_or_default(),
+                    subject.as_deref().unwrap_or_default(),
+                )
+            {
+                self.advance(db, sequence).await;
+                continue;
+            }
             if validated.is_none_or(|at| at.elapsed() >= VALIDATION_TTL) {
                 validated = Some(self.validate().await);
             }
@@ -202,24 +282,118 @@ impl Hook {
                 validated = None;
             }
             match status.map(|s| s.as_u16()) {
-                Some(200..=299) => (),
-                Some(400 | 401 | 403 | 413) => self.discard(sequence, status),
-                _ if attempt >= MAX_ATTEMPTS => self.discard(sequence, status),
+                Some(200..=299) => self.advance(db, sequence).await,
+                Some(400 | 401 | 403 | 413) => self.failed(db, sequence, attempt, status).await,
+                _ if attempt >= MAX_ATTEMPTS => self.failed(db, sequence, attempt, status).await,
                 _ => {
                     sleep(Duration::from_secs(1 << (attempt - 1))).await;
                     attempt += 1;
                     continue;
                 }
             }
-            // Retry only the checkpoint, never the already completed HTTP request.
-            retry_sql(async || {
-                sqlx::query("UPDATE event_grid_subscriptions SET cursor=? WHERE topic=? AND name=? AND cursor<?")
-                    .bind(sequence).bind(&self.topic).bind(&self.name).bind(sequence)
-                    .execute(db).await
-            }).await;
-            self.cursor = sequence;
             attempt = 1;
         }
+    }
+
+    async fn advance(&mut self, db: &SqlitePool, sequence: i64) {
+        retry_sql(async || self.checkpoint(db, sequence).await).await;
+        self.cursor = sequence;
+    }
+
+    async fn failed(
+        &mut self,
+        db: &SqlitePool,
+        sequence: i64,
+        attempt: u32,
+        status: Option<StatusCode>,
+    ) {
+        if let Some(container) = &self.dead_letter_container {
+            // Retry only storage, not the completed HTTP request.
+            retry_sql(async || {
+                self.dead_letter(db, container, sequence, attempt, status)
+                    .await
+            })
+            .await;
+            self.cursor = sequence;
+        } else {
+            self.discard(sequence, status);
+            self.advance(db, sequence).await;
+        }
+    }
+
+    async fn checkpoint<'a>(
+        &self,
+        db: impl sqlx::SqliteExecutor<'a>,
+        sequence: i64,
+    ) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            "UPDATE event_grid_subscriptions SET cursor=? WHERE topic=? AND name=? AND cursor<?",
+        )
+        .bind(sequence)
+        .bind(&self.topic)
+        .bind(&self.name)
+        .bind(sequence)
+        .execute(db)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn dead_letter(
+        &self,
+        db: &SqlitePool,
+        container: &str,
+        sequence: i64,
+        attempts: u32,
+        status: Option<StatusCode>,
+    ) -> sqlx::Result<()> {
+        let (reason, outcome) = match status.map(|s| s.as_u16()) {
+            Some(400) => ("NonRetryableError", "BadRequest"),
+            Some(401) => ("NonRetryableError", "Unauthorized"),
+            Some(403) => ("NonRetryableError", "Forbidden"),
+            Some(413) => ("NonRetryableError", "PayloadTooLarge"),
+            Some(429 | 503) => ("MaxDeliveryAttemptsExceeded", "Busy"),
+            Some(404) => ("MaxDeliveryAttemptsExceeded", "NotFound"),
+            Some(_) => ("MaxDeliveryAttemptsExceeded", "DeliveryFailed"),
+            None => ("MaxDeliveryAttemptsExceeded", "SocketError"),
+        };
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        if self.checkpoint(&mut *tx, sequence).await? {
+            // Keep original JSON numbers intact, including integers wider than u64.
+            let data: String = sqlx::query_scalar(
+                "SELECT json_array(CASE WHEN ? THEN
+                    json_set(body, '$.deadletterreason', ?2, '$.deliveryattempts', ?3, '$.lastdeliveryoutcome', ?4)
+                 ELSE json_set(json_insert(body, '$.dataVersion', ''), '$.deadLetterReason', ?2, '$.deliveryAttempts', ?3, '$.lastDeliveryOutcome', ?4,
+                    '$.topic', ?5, '$.metadataVersion', '1') END)
+                 FROM event_grid_events WHERE sequence=?6",
+            ).bind(self.cloud).bind(reason).bind(attempts).bind(outcome).bind(self.topic_id()).bind(sequence)
+                .fetch_one(&mut *tx).await?;
+            let generation: String = sqlx::query_scalar("SELECT etag FROM containers WHERE name=?")
+                .bind(container)
+                .fetch_one(&mut *tx)
+                .await?;
+            let name = format!(
+                "{}/{}/{}-{}.json",
+                self.topic,
+                self.name,
+                sequence,
+                Uuid::new_v4()
+            );
+            let (modified, tag) = blob::new_version();
+            let upload = store::Upload {
+                modified: &modified,
+                tag: &tag,
+                properties: &store::ContentProperties {
+                    mime: "application/json".into(),
+                    ..Default::default()
+                },
+                data: data.as_bytes(),
+                overwrite: false,
+            };
+            if !store::insert_blob(&mut *tx, container, &generation, &name, &upload).await? {
+                return Err(sqlx::Error::RowNotFound);
+            }
+        }
+        tx.commit().await
     }
 
     fn discard(&self, sequence: i64, status: Option<StatusCode>) {
