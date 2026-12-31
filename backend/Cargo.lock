@@ -164,8 +164,10 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "iri-string",
  "jsonwebtoken",
  "md-5",
+ "mime",
  "percent-encoding",
  "roxmltree",
  "rustix",
@@ -863,6 +865,12 @@ dependencies = [
  "serde",
  "serde_core",
 ]
+
+[[package]]
+name = "iri-string"
+version = "0.7.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f7aaee25b861acf3a662fdff34bd5b4201879152de94aed27b31a24ac3d647f"
 
 [[package]]
 name = "is_terminal_polyfill"

@@ -21,8 +21,10 @@ hmac = "0.12"
 httpdate = "1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
+iri-string = { version = "0.7", default-features = false }
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 md-5 = "0.10"
+mime = "0.3"
 percent-encoding = "2"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }

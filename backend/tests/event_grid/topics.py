@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "config"))
 from probe import certificate, run
@@ -23,7 +24,9 @@ grid = {"name": "orders", "schema": "EventGrid", "key": "orders-key"}
 cloud = {"name": "alerts", "schema": "CloudEvent", "key": "alerts-key"}
 order = dict(id="one", eventType="Order.Created", subject="/orders",
              eventTime="2026-01-01T00:00:00Z", data={"nested": [1, True, "café"]})
-alert = dict(id="one", type="Alert", source="/alerts", specversion="1.0")
+alert = dict(id="one", type="Alert", source="/alerts", specversion="1.0",
+             dataschema="urn:example:alert", datacontenttype="application/json; charset=utf-8",
+             subject=None)
 
 
 @contextmanager
@@ -40,7 +43,8 @@ def server(*options):
 def send(host, events, status=200, key="orders-key", path="/api/events", media="application/json"):
     conn = http.client.HTTPSConnection(host, context=context, timeout=5)
     try:
-        conn.request("POST", path + "?api-version=2018-01-01", json.dumps(events),
+        body = events if isinstance(events, bytes) else json.dumps(events)
+        conn.request("POST", path + "?api-version=2018-01-01", body,
                      {"Content-Type": media, "aeg-sas-key": key})
         result = conn.getresponse()
         assert result.status == status, (result.status, status)
@@ -52,6 +56,32 @@ def records(directory=".azemu"):
     with closing(sqlite3.connect(Path(directory) / "blob.sqlite")) as db:
         rows = db.execute("SELECT topic, body FROM event_grid_events ORDER BY sequence").fetchall()
     return [(name, json.loads(body)) for name, body in rows]
+
+
+def envelope_checks(host):
+    headers = dict(key="alerts-key", media="application/cloudevents-batch+json")
+    # Preserve duplicate names, including aliases encoded with JSON escapes.
+    duplicate = json.dumps(alert).replace('"1.0"', '"0.3", "specversion":"1.0"')
+    send(host, f'[{json.dumps(alert)},{duplicate}]'.encode(), 400, **headers)
+    duplicate = json.dumps(order).replace('"one"', r'"old", "\u0069d":"one"')
+    send(host, f'[{duplicate}]'.encode(), 400)
+    for invalid in (dict(source="bad path"), dict(source="/bad%zz"), dict(dataschema=1),
+                    dict(dataschema="/relative"), dict(datacontenttype=False),
+                    dict(datacontenttype="not a media type"), dict(subject="")):
+        send(host, [alert, dict(alert, **invalid)], 400, **headers)
+    send(host, [dict(order, dataVersion=1)], 400)
+    send(host, [dict(order, eventTime="invalid")], 400)
+
+
+def large_batch(host):
+    batch = [dict(order, id=str(i), data={"n": 1234567890123456789012345, "s": "x" * 800})
+             for i in range(1000)]
+    body = json.dumps(batch).encode()
+    start = perf_counter()
+    send(host, body)
+    elapsed = perf_counter() - start
+    assert records()[-len(batch):] == [("orders", event) for event in batch]
+    print(f"HTTPS: {len(batch)} events, {len(body)} bytes, {elapsed * 1000:.1f} ms")
 
 
 def sdk_checks(work):
@@ -77,9 +107,11 @@ with tempfile.TemporaryDirectory() as directory:
         config = Path("topics.json")
         config.write_text(json.dumps([grid, cloud]))
         second = dict(order, id="two")
+        relative = dict(alert, id="two", source="?id=2", dataschema="https://[::1]:443/v#schema")
         with server(*topics) as host:
+            envelope_checks(host)
             send(host, [order, second], path="/topics/orders/api/events")
-            send(host, [alert], key="alerts-key", media="application/cloudevents-batch+json")
+            send(host, [alert, relative], key="alerts-key", media="application/cloudevents-batch+json")
             send(host, [dict(alert, data_base64="!")], 400, key="alerts-key",
                  media="application/cloudevents-batch+json")
             send(host, [order], 401, key="wrong")
@@ -88,7 +120,7 @@ with tempfile.TemporaryDirectory() as directory:
             send(host, [order, {}], 400)
             send(host, [], 400)
             send(host, [dict(order, data={"big": "x" * 1048576})], 413)
-        expected = [("orders", order), ("orders", second), ("alerts", alert)]
+        expected = [("orders", order), ("orders", second), ("alerts", alert), ("alerts", relative)]
         assert records() == expected
         config.write_text(json.dumps([dict(grid, name="other")]))
         failed = subprocess.run([*args, *topics], capture_output=True, timeout=10)
@@ -97,6 +129,17 @@ with tempfile.TemporaryDirectory() as directory:
         config.write_text(json.dumps([grid, cloud]))
         with server(*topics):
             assert records() == expected
+        # Fail during the second insert, after both events passed validation.
+        with closing(sqlite3.connect(".azemu/blob.sqlite")) as db:
+            db.execute("""CREATE TRIGGER reject_second BEFORE INSERT ON event_grid_events
+                          WHEN json_extract(NEW.body, '$.id') = 'two'
+                          BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+            try:
+                with server() as host:
+                    send(host, [order, second], 500)
+                assert records() == expected
+            finally:
+                db.execute("DROP TRIGGER reject_second")
         config.write_text(json.dumps([dict(grid, name="new", key="new-key"),
                                       dict(grid, key="changed-key")]))
         failed = subprocess.run([*args, *topics], capture_output=True, timeout=10)
@@ -105,14 +148,18 @@ with tempfile.TemporaryDirectory() as directory:
         with server() as host:
             send(host, [order], 401, key="new-key")
             send(host, [order])
-        assert records() == expected + [("orders", order)]
+        expected.append(("orders", order))
+        assert records() == expected
         with server() as host, ThreadPoolExecutor(4) as pool:
             def publish(i):
                 send(host, [dict(order, id=f"{i}-a"), dict(order, id=f"{i}-b")])
 
             list(pool.map(publish, range(8)))
-        ids = [event["id"] for _, event in records()[4:]]
+        ids = [event["id"] for _, event in records()[len(expected):]]
+        assert len(ids) == 16
         assert sorted(zip(ids[::2], ids[1::2])) == [(f"{i}-a", f"{i}-b") for i in range(8)]
+        with server() as host:
+            large_batch(host)
         print("Event Grid: both schemas, isolation, batch atomicity, limits and restart passed")
         if "--sdk" in sys.argv:
             sdk_checks(work)

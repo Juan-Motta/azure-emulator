@@ -9,7 +9,8 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Deserialize;
+use iri_string::types::{UriReferenceStr, UriStr};
+use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -98,7 +99,37 @@ pub fn router(db: SqlitePool, host: String) -> Router {
         .with_state((db, host))
 }
 
-fn valid_event(event: &Value, cloud: bool) -> bool {
+// SQLite stores the original JSON. Reject ambiguous envelope names before
+// serde_json can collapse them, without imposing this rule on nested data.
+struct Envelope(Value);
+
+impl<'de> Deserialize<'de> for Envelope {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+
+        impl<'de> de::Visitor<'de> for Fields {
+            type Value = Envelope;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an event object")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Envelope, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some((name, value)) = map.next_entry()? {
+                    if fields.insert(name, value).is_some() {
+                        return Err(de::Error::custom("duplicate event attribute"));
+                    }
+                }
+                Ok(Envelope(Value::Object(fields)))
+            }
+        }
+
+        deserializer.deserialize_map(Fields)
+    }
+}
+
+fn valid_event(Envelope(event): &Envelope, cloud: bool) -> bool {
     let text = |field: &str| event[field].as_str().is_some_and(|s| !s.is_empty());
     let timestamp = |field: &str| {
         event[field]
@@ -109,11 +140,18 @@ fn valid_event(event: &Value, cloud: bool) -> bool {
         return false;
     }
     if cloud {
+        let optional = |field: &str| event.get(field).filter(|v| !v.is_null());
         event["specversion"] == "1.0"
             && text("type")
-            && text("source")
-            && (event.get("time").is_none() || timestamp("time"))
-            && event.get("subject").is_none_or(Value::is_string)
+            && event["source"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && UriReferenceStr::new(s).is_ok())
+            && (optional("time").is_none() || timestamp("time"))
+            && (optional("subject").is_none() || text("subject"))
+            && optional("dataschema")
+                .is_none_or(|v| v.as_str().is_some_and(|s| UriStr::new(s).is_ok()))
+            && optional("datacontenttype")
+                .is_none_or(|v| v.as_str().is_some_and(|s| s.parse::<mime::Mime>().is_ok()))
             && event.get("data_base64").is_none_or(|encoded| {
                 event.get("data").is_none()
                     && encoded.as_str().is_some_and(|s| STANDARD.decode(s).is_ok())
@@ -173,7 +211,7 @@ async fn publish(
         .await
         .map_err(|err| err.0)?;
     let json = std::str::from_utf8(&bytes).map_err(|_| BAD)?;
-    let events: Vec<Value> = serde_json::from_str(json).map_err(|_| BAD)?;
+    let events: Vec<Envelope> = serde_json::from_str(json).map_err(|_| BAD)?;
     if events.is_empty() || !events.iter().all(|event| valid_event(event, cloud)) {
         return Err(BAD);
     }
