@@ -124,10 +124,14 @@ export function grid({grid: {topic, subscriptions}}, items, go, next, goBlob) {
       first.append(button(item.name, () => subscription(topic, item, goBlob), "eventgrid", "link"));
       row.append(el("td", item.endpoint), el("td", item.cursor));
     } else {
-      const open = button(item.id, () => details(topic, item), "eventgrid", "link");
+      const open = button("", () => details(topic, item), "eventgrid", "link");
+      open.append(el("span", item.id, "message"));
       open.setAttribute("aria-label", item.id + ", " + t("Sequence") + " " + item.sequence);
       first.append(open);
-      row.append(el("td", item.type), el("td", item.subject ?? "—"), el("td", item.time ?? "—"), el("td", item.sequence));
+      for (const value of [item.type, item.subject, item.time]) {
+        row.append(el("td", value ?? "—", "message message-cell"));
+      }
+      row.append(el("td", item.sequence));
     }
     $("tbody").append(row);
   }

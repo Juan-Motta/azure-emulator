@@ -28,7 +28,7 @@ Listings show placeholder rows after 180 ms. The portal follows the system reduc
 Add `--portal` to the [Event Grid startup example](../backend/docs/event-grid.md#publish-an-event). **Event Grid** appears only when enabled. Configure topics, subscriptions and filters at startup, not in the portal.
 
 1. Open a topic and choose **Publish events**. Paste a JSON array matching the displayed schema, even for a single event. Publication persists the batch; it does not confirm webhook delivery.
-2. Open an event to inspect or copy its stored JSON (formatting whitespace may change). Newest events appear first. Use the sequence to distinguish repeated IDs.
+2. Open an event to inspect or copy its stored JSON (formatting whitespace may change). Newest events appear first. The grid abbreviates long values. Use the sequence to distinguish repeated IDs or identical previews. Opening or copying an event always uses the full stored JSON.
 3. Choose **Subscriptions** and open a subscription to inspect its endpoint origin, filter and last processed sequence. If configured, **Dead letters** opens its folder in Blob Storage.
 
 ## Try Service Bus

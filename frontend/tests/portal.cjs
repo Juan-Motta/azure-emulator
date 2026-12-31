@@ -491,6 +491,26 @@ async function eventGridExplorer(page, click, shot) {
   assert.equal(await page.locator("#content pre").textContent(), raw);
   await page.keyboard.press("Escape");
   await shot("eventgrid");
+
+  // Long, indistinguishable previews must still open and copy the right event.
+  const prefix = "a".repeat(200_000);
+  const events = ["A", "B"].map(suffix => raw.replace("<b>☕</b>", prefix + suffix));
+  await click("Publish events");
+  await input.fill("[" + events.join(",") + "]");
+  await click("Publish");
+  await rows.nth(3).waitFor();
+  assert.ok((await rows.first().boundingBox()).height <= 48);
+  assert.equal(await rows.first().textContent(), prefix.slice(0, 128) + "…");
+  assert.notEqual(await rows.first().getAttribute("aria-label"), await rows.nth(1).getAttribute("aria-label"));
+  await rows.first().click();
+  assert.equal(await page.locator("#content pre").textContent(), events[1]);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable:true, value:{writeText:async value => { window.copiedEvent = value; }},
+  }));
+  await click("Copy JSON");
+  assert.equal(await page.evaluate(() => window.copiedEvent), events[1]);
+  await page.evaluate(() => { delete navigator.clipboard; delete window.copiedEvent; });
+  await page.keyboard.press("Escape");
   await page.selectOption("#language", "es");
   await page.selectOption("#theme", "dark");
   await page.setViewportSize({width:320, height:700});

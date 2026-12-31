@@ -170,6 +170,27 @@ class EventGridPortal(PortalServer):
                 self.assertEqual(response.status, expected)
         self.assertEqual(get(orders)["items"][0]["sequence"], "28")
 
+        # Only summaries are shortened, in Unicode characters rather than UTF-8 bytes.
+        prefix = "📦" * 128
+        large = dict(event, id="a" * 200_000, eventType=prefix, subject=prefix + "x")
+        self.check(200, "POST", orders, json.dumps([large] * 5), headers)
+        summary = self.check(200, "GET", orders)[0]
+        self.assertLess(len(summary), 16 * 1024)
+        item = json.loads(summary)["items"][0]
+        self.assertEqual(item["id"], "a" * 128 + "…")
+        self.assertEqual(item["type"], prefix)
+        self.assertEqual(item["subject"], prefix + "…")
+        self.assertEqual(get(orders + "&sequence=" + item["sequence"]), large)
+
+        embedded = dict(json.loads(cloud)[0], id="abc\0def", subject="xyz\0def", type=prefix + "📦")
+        self.check(200, "POST", alerts, json.dumps([embedded]),
+                   {**PORTAL, "Content-Type": "application/cloudevents-batch+json"})
+        row = get(alerts)["items"][0]
+        for key in ("id", "subject"):
+            self.assertEqual(row[key], embedded[key])
+        self.assertEqual(row["type"], prefix + "…")
+        self.assertEqual(get(alerts + "&sequence=" + row["sequence"]), embedded)
+
 
 class CosmosPortal(PortalServer):
     def test_cosmos_gateway(self):

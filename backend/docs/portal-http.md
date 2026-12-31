@@ -125,6 +125,10 @@ a topic key; the public HTTPS publishing endpoint still does.
 | `GET /api/eventgrid?topic=orders&subscriptions=1` | Filters, last processed cursor, webhook origin and optional dead-letter container. |
 | `POST /api/eventgrid?topic=orders` | A JSON array in the [topic's media type](event-grid.md#local-contract). HTTP 200 after commit. |
 
+History summaries show at most 128 Unicode characters of each ID, type,
+subject and time, followed by `…` when shortened. Use the full sequence to
+retrieve the stored JSON, never a preview as an identifier.
+
 Lists return up to 25 `items`. Pass the non-null `next` value as `marker` for
 the next page. Sequences and cursors are strings. A cursor includes filtered
 events, not just successful deliveries. Inspect dead letters with the existing

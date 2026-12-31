@@ -121,6 +121,7 @@ th, td { padding: 6px 18px; border-bottom: 1px solid var(--rule); white-space: n
 th { color: var(--sub); background: var(--nav); height: 42px }
 th:first-child { width: 40% }
 th:last-child { text-align: right }
+.eventgrid .link:has(.message) { max-width: min(32ch, 45vw) }
 .eventgrid td:last-child { text-align: right }
 td { height: 48px; font-variant-numeric: tabular-nums }
 td:first-child { min-width: 185px; white-space: normal; overflow-wrap: anywhere }

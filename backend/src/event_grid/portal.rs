@@ -10,8 +10,21 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 use tokio::sync::watch;
 
-const PAGE: usize = 25;
 const JSON: [(&str, &str); 1] = [("content-type", "application/json")];
+const PAGE: usize = 25;
+const PREVIEW: usize = 128;
+
+// SQLite text substr stops at NUL. Read a byte prefix covering 128 full UTF-8
+// characters plus one byte; any partial character is beyond the displayed text.
+const PREVIEW_BYTES: i64 = (4 * PREVIEW + 1) as i64;
+
+fn preview(bytes: Vec<u8>) -> String {
+    let text = String::from_utf8_lossy(&bytes);
+    match text.char_indices().nth(PREVIEW) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.into_owned(),
+    }
+}
 
 fn schema(cloud: bool) -> &'static str {
     if cloud { "CloudEvent" } else { "EventGrid" }
@@ -138,23 +151,33 @@ pub(crate) async fn from_portal(
             } else {
                 ("$.eventType", "$.eventTime")
             };
-            let rows = sqlx::query_as::<_, (i64, String, String, Option<String>, Option<String>)>(
-                "SELECT sequence, json_extract(body, '$.id'), json_extract(body, ?),
-                        json_extract(body, '$.subject'), json_extract(body, ?)
-                 FROM event_grid_events WHERE topic=? AND sequence < ?
-                 ORDER BY sequence DESC LIMIT ?",
-            )
-            .bind(kind)
-            .bind(time)
-            .bind(&topic)
-            .bind(marker.map(sequence).transpose()?.unwrap_or(i64::MAX))
-            .bind(limit)
-            .fetch_all(db)
-            .await
-            .map_err(|_| INTERNAL)?;
-            let items = rows.into_iter().map(|(sequence, id, kind, subject, time)| {
-                json!({"sequence":sequence.to_string(), "id":id, "type":kind, "time":time, "subject":subject})
-            }).collect();
+            let rows =
+                sqlx::query_as::<_, (i64, Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>)>(
+                    "SELECT sequence, substr(CAST(json_extract(body, '$.id') AS BLOB), 1, ?1),
+                        substr(CAST(json_extract(body, ?2) AS BLOB), 1, ?1),
+                        substr(CAST(json_extract(body, '$.subject') AS BLOB), 1, ?1),
+                        substr(CAST(json_extract(body, ?3) AS BLOB), 1, ?1)
+                 FROM event_grid_events WHERE topic=?4 AND sequence < ?5
+                 ORDER BY sequence DESC LIMIT ?6",
+                )
+                .bind(PREVIEW_BYTES)
+                .bind(kind)
+                .bind(time)
+                .bind(&topic)
+                .bind(marker.map(sequence).transpose()?.unwrap_or(i64::MAX))
+                .bind(limit)
+                .fetch_all(db)
+                .await
+                .map_err(|_| INTERNAL)?;
+            let items = rows
+                .into_iter()
+                .map(|(sequence, id, kind, subject, time)| {
+                    json!({
+                        "sequence": sequence.to_string(), "id": preview(id), "type": preview(kind),
+                        "time": time.map(preview), "subject": subject.map(preview)
+                    })
+                })
+                .collect();
             Ok(page(items, "sequence", Some(cloud)))
         }
         _ => Err(BAD),
