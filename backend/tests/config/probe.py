@@ -55,6 +55,7 @@ def probe(binary, check):
                 check(server.stdout.readline().strip(), str(Path(directory) / "ca.pem"))
             finally:
                 server.terminate()
+            return server.stdout.read().splitlines()
 
 
 if __name__ == "__main__":
