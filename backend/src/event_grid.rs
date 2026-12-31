@@ -1,5 +1,8 @@
 //! Event Grid Basic custom topics. A successful publish commits the entire batch.
 mod query;
+mod webhook;
+use tokio::sync::watch;
+pub use webhook::deliver;
 
 use crate::{config_tls::unique, storage};
 use axum::{
@@ -27,9 +30,15 @@ struct Topic {
     name: String,
     schema: String,
     key: String,
+    #[serde(default)]
+    subscriptions: Vec<webhook::Definition>,
 }
 
-pub async fn init(db: &SqlitePool, file: Option<&Path>) -> crate::Result<()> {
+pub async fn init(
+    db: &SqlitePool,
+    file: Option<&Path>,
+    ca: Option<&Path>,
+) -> crate::Result<Vec<webhook::Hook>> {
     let topics: Vec<Topic> = if let Some(file) = file {
         let mut bytes = Vec::new();
         std::fs::File::open(file)?
@@ -53,7 +62,12 @@ pub async fn init(db: &SqlitePool, file: Option<&Path>) -> crate::Result<()> {
             sequence INTEGER PRIMARY KEY, topic TEXT NOT NULL REFERENCES event_grid_topics(name),
             body TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS event_grid_by_topic ON event_grid_events(topic, sequence);",
+        CREATE INDEX IF NOT EXISTS event_grid_by_topic ON event_grid_events(topic, sequence);
+        CREATE TABLE IF NOT EXISTS event_grid_subscriptions (
+            topic TEXT NOT NULL REFERENCES event_grid_topics(name),
+            name TEXT NOT NULL, endpoint TEXT NOT NULL, cursor INTEGER NOT NULL,
+            PRIMARY KEY(topic, name)
+        );",
     )
     .execute(&mut *tx)
     .await?;
@@ -87,16 +101,20 @@ pub async fn init(db: &SqlitePool, file: Option<&Path>) -> crate::Result<()> {
                 return Err("conflicting Event Grid topic name, schema or key".into());
             }
         }
+        for subscription in topic.subscriptions {
+            subscription.create(&mut tx, &name).await?;
+        }
     }
+    let hooks = webhook::load(&mut tx, ca).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(hooks)
 }
 
-pub fn router(db: SqlitePool, host: String) -> Router {
+pub fn router(db: SqlitePool, host: String, published: watch::Sender<()>) -> Router {
     Router::new()
         .route("/api/events", post(publish))
         .route("/topics/{name}/api/events", post(publish))
-        .with_state((db, host))
+        .with_state((db, host, published))
 }
 
 // SQLite stores the original JSON. Reject ambiguous envelope names before
@@ -168,7 +186,7 @@ fn valid_event(Envelope(event): &Envelope, cloud: bool) -> bool {
 }
 
 async fn publish(
-    State((db, host)): State<(SqlitePool, String)>,
+    State((db, host, published)): State<(SqlitePool, String, watch::Sender<()>)>,
     req: Request,
 ) -> Result<StatusCode, StatusCode> {
     let (parts, mut body) = req.into_parts();
@@ -225,5 +243,6 @@ async fn publish(
     .execute(&db)
     .await
     .map_err(|_| INTERNAL)?;
+    published.send_replace(());
     Ok(StatusCode::OK)
 }

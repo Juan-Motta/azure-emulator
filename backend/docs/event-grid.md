@@ -1,6 +1,6 @@
 # Event Grid Basic: local custom topics
 
-Use one optional HTTPS listener to publish to multiple persistent topics. No Azure account, background delivery worker or additional database is required.
+Use one optional HTTPS listener to publish to multiple persistent topics. Add optional local webhooks to receive events in the same process. No Azure account or separate database is required.
 
 ## Publish an event
 
@@ -48,7 +48,44 @@ Inspect publications using a read-only SQLite client:
 SELECT sequence, topic, body FROM event_grid_events WHERE topic = 'orders' ORDER BY sequence;
 ```
 
-This is a publishing subset, not ARM management. Omit the Event Grid envelope's `topic` property. The emulator stores the published JSON, not a delivery envelope. No subscriptions, forwarding, automatic retention, SAS tokens, Entra ID or portal integration yet.
+This is a local data-plane subset, not ARM management. Omit the Event Grid envelope's `topic` property. The emulator stores the published JSON, not a delivery envelope. No automatic retention, SAS tokens, Entra ID or portal integration yet.
+
+## Subscribe a local webhook
+
+Add a `subscriptions` array to a topic in `topics.json`, then restart with the same command and data directory. For example:
+
+```json
+[
+  {
+    "name": "orders",
+    "schema": "EventGrid",
+    "key": "orders-key",
+    "subscriptions": [
+      {"name": "billing", "endpoint": "http://127.0.0.1:9090/events"}
+    ]
+  }
+]
+```
+
+Run your receiver on port 9090. Only events published **after** subscription creation are eligible. The receiver must answer validation before it gets notifications. Validation is asynchronous: a successful publish confirms SQLite persistence, not delivery.
+
+| Input schema | Receiver validation | Notification POST |
+| --- | --- | --- |
+| [Event Grid](https://learn.microsoft.com/en-us/azure/event-grid/end-point-validation-event-grid-events-schema) | For `aeg-event-type: SubscriptionValidation`, reply HTTP 200 with JSON `{"validationResponse":"<code>"}`, copying `body[0].data.validationCode`. | One-element JSON array. The emulator supplies the local topic resource ID and missing metadata/data versions. |
+| [CloudEvents 1.0](https://learn.microsoft.com/en-us/azure/event-grid/end-point-validation-cloud-events-schema) | Answer OPTIONS with 2xx, `WebHook-Allowed-Origin` equal to `WebHook-Request-Origin` or `*`, and `WebHook-Allowed-Rate: *`. Only unrestricted local rates are supported. | One structured JSON object, `application/cloudevents+json`. |
+
+Return 2xx to acknowledge a notification. Headers include `aeg-event-type: Notification`, `aeg-subscription-name` and `aeg-delivery-count`. The attempt count resets on restart. Topic keys are never forwarded.
+
+- **Loopback only:** use `http://127.0.0.1:PORT/path` for development or HTTPS with `--event-grid-webhook-ca ca.pem` on every start. The receiver certificate must cover 127.0.0.1. No DNS, proxy, redirects, user info or fragments. Endpoint URLs are stored in SQLite; do not embed secrets.
+- **Provisioning:** up to 64 subscriptions per database. Names are case-insensitive, 3–64 ASCII letters, digits or hyphens, unique within a topic. Reapplying the same endpoint keeps its cursor. Changing it is rejected. Omitting the file does not unsubscribe. Use `--ephemeral` for disposable receivers.
+- **Recovery:** each subscription has an independent cursor. A failure leaves its event pending; other subscriptions can proceed. The local worker times out after five seconds, waits two seconds, then revalidates and retries. Restarting revalidates and resumes from the last acknowledged event. A crash between receipt and cursor commit can duplicate delivery; make receivers idempotent.
+- **Scope:** one emulator process per data directory, all events on the topic, same schema for input and output. No filter rules, webhook management API, dead-lettering or Azure retry schedule. A permanently failing event holds up later events for that subscription.
+
+To inspect local progress without exposing URLs:
+
+```sql
+SELECT topic, name, cursor FROM event_grid_subscriptions;
+```
 
 ## Reproduce
 
@@ -57,6 +94,7 @@ From `backend/`, with Python 3.11+ and OpenSSL:
 ```sh
 cargo build --locked
 python3 -B tests/event_grid/topics.py target/debug/azemu
+python3 -B tests/event_grid/webhooks.py target/debug/azemu
 ```
 
 To verify Python, Node.js and .NET publishers against the running binary, start in
@@ -74,6 +112,7 @@ python3 -m venv venv
 venv/bin/python -m pip install azure-eventgrid==4.22.1
 npm install --no-save --ignore-scripts --no-audit --no-fund @azure/eventgrid@5.12.0
 venv/bin/python -B "$backend/tests/event_grid/topics.py" "$backend/target/debug/azemu" --sdk
+venv/bin/python -B "$backend/tests/event_grid/webhooks.py" "$backend/target/debug/azemu" --sdk
 ```
 
 The runtime check reads back the SDK payloads from SQLite for both schemas. It also checks restart, idempotent setup, conflicting definitions, topic isolation, concurrent batches and rejected requests.

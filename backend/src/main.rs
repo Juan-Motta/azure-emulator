@@ -48,7 +48,7 @@ enum Command {
         data_dir: PathBuf,
     },
     /// Start the Blob endpoint (IPv4 loopback by default)
-    Start(Start),
+    Start(Box<Start>),
 }
 
 #[derive(Subcommand)]
@@ -145,6 +145,9 @@ struct Start {
     /// Create missing Event Grid topics from a local JSON file
     #[arg(long, requires = "event_grid_port", value_name = "FILE")]
     event_grid_topics: Option<PathBuf>,
+    /// PEM CA certificate for local HTTPS Event Grid webhooks
+    #[arg(long, requires = "event_grid_port", value_name = "FILE")]
+    event_grid_webhook_ca: Option<PathBuf>,
     /// Issue local application tokens over HTTPS (0 selects an available port)
     #[arg(long, requires_all = ["tls_cert", "tls_key"])]
     identity_port: Option<u16>,
@@ -251,7 +254,7 @@ async fn run(command: Command, temp: &mut Option<tempfile::TempDir>) -> Result<E
             plan.report(&changes, preview);
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Start(start) => start,
+        Command::Start(start) => *start,
     };
     // Register signal handlers before spawning Bicep or creating temporary state.
     // As PID 1 in Docker, the server needs explicit signal handlers to exit.
@@ -376,9 +379,17 @@ async fn start_server(
     if cosmos.is_some() {
         cosmos::init(&db).await?;
     }
-    if grid.is_some() {
-        event_grid::init(&db, start.event_grid_topics.as_deref()).await?;
-    }
+    let hooks = if grid.is_some() {
+        event_grid::init(
+            &db,
+            start.event_grid_topics.as_deref(),
+            start.event_grid_webhook_ca.as_deref(),
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let (published, changes) = tokio::sync::watch::channel(());
     let broker = if bus.is_some() {
         Some(
             service_bus::Broker::open(&start.data_dir)
@@ -489,7 +500,13 @@ async fn start_server(
                 host,
                 verifier.clone()
             )),
-            serve_https(grid, tls.clone(), db.clone(), event_grid::router),
+            event_grid::deliver(hooks, db.clone(), changes),
+            serve_https(
+                grid,
+                tls.clone(),
+                db.clone(),
+                |db, host| event_grid::router(db, host, published)
+            ),
             serve_https(cosmos, tls.clone(), db.clone(), cosmos::router),
             async move {
                 if let (Some((listener, app)), Some(tls)) = (identity, tls) {
