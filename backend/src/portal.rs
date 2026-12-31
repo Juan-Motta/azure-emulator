@@ -1,4 +1,4 @@
-use crate::{auth, blob, cosmos, queue, service_bus, table};
+use crate::{auth, blob, cosmos, event_grid, queue, service_bus, table};
 use axum::{
     Router,
     extract::{Request, State},
@@ -7,6 +7,7 @@ use axum::{
 };
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use tokio::sync::watch;
 
 struct Portal {
     db: SqlitePool,
@@ -14,16 +15,16 @@ struct Portal {
     config: String,
     cosmos_host: Option<String>,
     bus: Option<service_bus::Broker>,
+    grid: Option<watch::Sender<()>>,
 }
 
 pub fn router(
     db: SqlitePool,
     host: String,
-    blob: String,
-    queue: String,
-    table: String,
+    (blob, queue, table): (String, String, String),
     cosmos_host: Option<String>,
     bus: Option<(String, service_bus::Broker)>,
+    grid: Option<(String, watch::Sender<()>)>,
 ) -> Router {
     let mut config = serde_json::json!({
         "account": auth::ACCOUNT,
@@ -39,12 +40,17 @@ pub fn router(
         config["servicebus"] = address.into();
         broker
     });
+    let grid = grid.map(|(address, published)| {
+        config["eventgrid"] = address.into();
+        published
+    });
     Router::new().fallback(handle).with_state(Arc::new(Portal {
         db,
         host,
         config: config.to_string(),
         cosmos_host,
         bus,
+        grid,
     }))
 }
 
@@ -81,6 +87,10 @@ async fn dispatch(portal: &Portal, request: Request) -> Result<Response, StatusC
     if path.starts_with("/api/") && !matches("x-azemu-portal", "1") {
         return Err(StatusCode::FORBIDDEN);
     }
+    if path == "/api/eventgrid" {
+        let published = portal.grid.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+        return event_grid::from_portal(&portal.db, published, request).await;
+    }
     if path == "/api/servicebus" {
         let broker = portal.bus.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         return service_bus::from_portal(broker, request).await;
@@ -110,6 +120,10 @@ async fn dispatch(portal: &Portal, request: Request) -> Result<Response, StatusC
         "/app.js" => ("text/javascript", include_bytes!("../../frontend/app.js")),
         "/api.js" => ("text/javascript", include_bytes!("../../frontend/api.js")),
         "/blob.js" => ("text/javascript", include_bytes!("../../frontend/blob.js")),
+        "/eventgrid.js" => (
+            "text/javascript",
+            include_bytes!("../../frontend/eventgrid.js"),
+        ),
         "/servicebus.js" => (
             "text/javascript",
             include_bytes!("../../frontend/servicebus.js"),

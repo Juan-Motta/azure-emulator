@@ -3,6 +3,8 @@ import http.client
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import tempfile
 import unittest
@@ -59,6 +61,9 @@ class PortalServer(unittest.TestCase):
         return connection
 
     def check(self, status, method, path, body=None, headers=PORTAL):
+        # Early rejections may close the socket without consuming a request body.
+        if status == 403 and body:
+            headers = {**headers, "Connection": "close"}
         self.portal.request(method, path, body, headers)
         result = self.portal.getresponse()
         data = result.read()
@@ -84,6 +89,86 @@ class ServiceBusPortal(PortalServer):
         self.check(403, "PUT", path + "&name=blocked", headers={**PORTAL, "Origin": "https://example.org"})
         items = json.loads(self.check(200, "GET", path)[0])["items"]
         self.assertEqual([item["name"] for item in items], ["orders"])
+
+
+class EventGridPortal(PortalServer):
+    def test_disabled(self):
+        self.start()
+        self.check(200, "GET", "/eventgrid.js")
+        self.assertNotIn("eventgrid", json.loads(self.check(200, "GET", "/api/config")[0]))
+        self.check(404, "GET", "/api/eventgrid")
+
+    def test_explorer(self):
+        tls = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with chdir(tls):
+            certificate()
+        receiver = self.enterContext(socket.socket())
+        receiver.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{receiver.getsockname()[1]}"
+        hook = dict(name="billing", endpoint=origin + "/private?key=secret",
+                    filter={"subjectBeginsWith": "/orders"}, deadLetterContainer="documents")
+        topics = [dict(name="orders", schema="EventGrid", key="private-key", subscriptions=[hook]),
+                  dict(name="alerts", schema="CloudEvent", key="cloud-key")]
+        (tls / "topics.json").write_text(json.dumps(topics))
+        process = self.start("--event-grid-port", "0", "--event-grid-topics", tls / "topics.json",
+                             "--template", Path(__file__).resolve().parents[1] / "examples/template.json",
+                             "--tls-cert", tls / "server.pem", "--tls-key", tls / "server.key")
+        config = json.loads(self.check(200, "GET", "/api/config")[0])
+        self.assertEqual(config["eventgrid"], process.stdout.readline().strip())
+        self.assertNotIn("private-key", json.dumps(config))
+        path = "/api/eventgrid"
+        orders, alerts = path + "?topic=orders", path + "?topic=alerts"
+
+        def get(url):
+            return json.loads(self.check(200, "GET", url)[0])
+
+        self.assertEqual(get(path), {"items": [{"name": "alerts", "schema": "CloudEvent"},
+                                               {"name": "orders", "schema": "EventGrid"}], "next": None})
+        subscription, = get(orders + "&subscriptions=1")["items"]
+        self.assertEqual(subscription["endpoint"], origin)
+        self.assertEqual(subscription["filter"]["subjectBeginsWith"], "/orders")
+        self.assertEqual(subscription["deadLetterContainer"], "documents")
+        self.assertEqual(subscription["cursor"], "0")
+        self.check(404, "GET", path + "?topic=missing")
+        self.check(405, "DELETE", orders)
+        self.check(400, "GET", orders + "&topic=alerts")
+        headers = {**PORTAL, "Content-Type": "application/json"}
+        event = dict(id="42", subject="/orders", eventType="Created", eventTime="2026-01-01T00:00:00Z",
+                     data={"total": 123456789012345678901234567890})
+        batch = json.dumps([event] * 26)
+        for invalid in [{}, {**headers, "Origin": "https://example.org"}, {**headers, "Host": "example.org"}]:
+            self.check(403, "POST", orders, batch, invalid)
+        self.check(400, "POST", orders, json.dumps([event, {}]), headers)
+        self.check(413, "POST", orders, " " * (1024 * 1024 + 1), headers)
+        self.assertEqual(get(orders)["items"], [])
+        self.check(200, "POST", orders, batch, headers)
+        page = get(orders)
+        self.assertEqual(page["schema"], "EventGrid")
+        self.assertEqual(page["items"][0], dict(sequence="26", id="42", subject="/orders",
+                                               type="Created", time=event["eventTime"]))
+        last = get(orders + "&marker=" + page["next"])
+        self.assertIsNone(last["next"])
+        self.assertEqual([item["sequence"] for item in page["items"] + last["items"]],
+                         [str(i) for i in range(26, 0, -1)])
+        self.assertEqual(get(orders + "&sequence=1"), event)
+        self.check(404, "GET", alerts + "&sequence=1")
+        cloud = '[{"id":"1","specversion":"1.0","type":"Alert","source":"/demo"}]'
+        self.check(400, "POST", alerts, cloud, headers)
+        self.check(200, "POST", alerts, cloud, {**PORTAL, "Content-Type": "application/cloudevents-batch+json"})
+        self.assertEqual(get(alerts)["items"], [dict(sequence="27", id="1", type="Alert", subject=None, time=None)])
+
+        # Portal and HTTPS share history but not authorization.
+        context = ssl.create_default_context(cafile=str(tls / "ca.pem"))
+        for extra, expected in [(PORTAL, 401), ({"aeg-sas-key": "cloud-key"}, 401),
+                                ({"aeg-sas-key": "private-key"}, 200)]:
+            conn = http.client.HTTPSConnection(urlsplit(config["eventgrid"]).netloc,
+                                               context=context, timeout=5)
+            self.addCleanup(conn.close)
+            conn.request("POST", "/topics/orders/api/events?api-version=2018-01-01",
+                         json.dumps([event]), {"Content-Type": "application/json", **extra})
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, expected)
+        self.assertEqual(get(orders)["items"][0]["sequence"], "28")
 
 
 class CosmosPortal(PortalServer):

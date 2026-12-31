@@ -1,6 +1,8 @@
 //! Event Grid Basic custom topics. A successful publish commits the entire batch.
+mod portal;
 mod query;
 mod webhook;
+pub(crate) use portal::from_portal;
 use tokio::sync::watch;
 pub use webhook::deliver;
 
@@ -200,7 +202,7 @@ async fn publish(
     State((db, host, published)): State<(SqlitePool, String, watch::Sender<()>)>,
     req: Request,
 ) -> Result<StatusCode, StatusCode> {
-    let (parts, mut body) = req.into_parts();
+    let (parts, body) = req.into_parts();
     if unique(&parts.headers, "host") != Some(host.as_str()) {
         return Err(BAD);
     }
@@ -220,19 +222,32 @@ async fn publish(
     {
         return Err(UNAUTHORIZED);
     }
+    if !query::valid_query(&parts.uri, cloud) {
+        return Err(BAD);
+    }
+    ingest(&db, &published, &topic, cloud, &parts.headers, body).await
+}
+
+async fn ingest(
+    db: &SqlitePool,
+    published: &watch::Sender<()>,
+    topic: &str,
+    cloud: bool,
+    headers: &axum::http::HeaderMap,
+    mut body: axum::body::Body,
+) -> Result<StatusCode, StatusCode> {
     let expected = if cloud {
         "application/cloudevents-batch+json"
     } else {
         "application/json"
     };
-    let media = unique(&parts.headers, "content-type").ok_or(BAD)?;
-    if !query::valid_query(&parts.uri, cloud)
-        || !media
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .eq_ignore_ascii_case(expected)
+    let media = unique(headers, "content-type").ok_or(BAD)?;
+    if !media
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case(expected)
     {
         return Err(BAD);
     }
@@ -251,7 +266,7 @@ async fn publish(
     )
     .bind(topic)
     .bind(json)
-    .execute(&db)
+    .execute(db)
     .await
     .map_err(|_| INTERNAL)?;
     published.send_replace(());

@@ -48,7 +48,17 @@ Inspect publications using a read-only SQLite client:
 SELECT sequence, topic, body FROM event_grid_events WHERE topic = 'orders' ORDER BY sequence;
 ```
 
-This is a local data-plane subset, not ARM management. Omit the Event Grid envelope's `topic` property. The emulator stores the published JSON, not a delivery envelope. No automatic retention, SAS tokens, Entra ID or portal integration yet.
+This is a local data-plane subset, not ARM management. Omit the Event Grid envelope's `topic` property. The emulator stores the published JSON, not a delivery envelope. No automatic retention, SAS tokens or Entra ID.
+
+## Explore in the portal
+
+Add `--portal` to the start command above, open the printed portal URL and choose **Event Grid**. The explorer appears only when `--event-grid-port` is enabled.
+
+- Open a topic to browse events newest first. Select an event to inspect its stored JSON. The sequence distinguishes repeated event IDs.
+- Publish a JSON array in the topic's schema. The same 1 MiB limit and whole-batch validation apply as on the HTTPS endpoint. Success means persistence, not webhook delivery.
+- Open **Subscriptions** to inspect filters and the last processed sequence. Only the endpoint origin is shown. If a dead-letter container is configured, open it in Blob Storage.
+
+Anyone with access to the local portal can read and publish events without a topic key. Keep the portal on loopback. The portal never needs the plaintext topic keys; external publishers still authenticate on the HTTPS endpoint. Configure topics and subscriptions at startup, not in the explorer.
 
 ## Subscribe a local webhook
 

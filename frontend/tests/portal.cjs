@@ -1,7 +1,8 @@
 // Optional end-to-end test. Uses a fresh database, never a running service.
 const { chromium } = require("playwright");
+const { createServer } = require("node:http");
 const { spawn } = require("node:child_process");
-const { mkdtempSync, rmSync, readFileSync } = require("node:fs");
+const { mkdtempSync, rmSync, readFileSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
@@ -470,15 +471,82 @@ async function serviceBusExplorer(page, click, shot) {
   await page.getByText("No containers yet").waitFor();
 }
 
+async function eventGridExplorer(page, click, shot) {
+  await click("Event Grid");
+  await page.locator("tbody .link").getByText("alerts").click();
+  await click("Publish events");
+  const input = page.getByLabel("JSON array");
+  await input.fill("[]");
+  await click("Publish");
+  await page.locator("#error").filter({hasText:"400"}).waitFor();
+  assert.equal(await input.inputValue(), "[]");
+  assert.ok(await input.evaluate(el => el === document.activeElement));
+  const raw = '{"specversion":"1.0","source":"/test","type":"Created","id":"<b>☕</b>","data":9007199254740993}';
+  await input.fill("[" + raw + "," + raw + "]");
+  await click("Publish");
+  const rows = page.locator("tbody .link");
+  await rows.nth(1).waitFor();
+  assert.notEqual(await rows.first().getAttribute("aria-label"), await rows.nth(1).getAttribute("aria-label"));
+  await rows.first().click();
+  assert.equal(await page.locator("#content pre").textContent(), raw);
+  await page.keyboard.press("Escape");
+  await shot("eventgrid");
+  await page.selectOption("#language", "es");
+  await page.selectOption("#theme", "dark");
+  await page.setViewportSize({width:320, height:700});
+  await click("Suscripciones");
+  await page.getByRole("button", {name:"audit", exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => document.body.scrollWidth), 320);
+  await page.setViewportSize({width:1280, height:720});
+  await page.selectOption("#language", "en");
+  await page.selectOption("#theme", "system");
+  await page.getByRole("button", {name:"Events", exact:true}).waitFor();
+  await click("audit");
+  assert.match(await page.locator("#content pre").textContent(), /Created/);
+  await click("Dead letters: documents/alerts/audit/");
+  await rows.filter({hasText:/\.json$/}).nth(1).waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("folder"), "alerts/audit/");
+  await click("Blob Storage");
+  await click("Delete documents");
+  await click("Delete");
+  await page.getByText("No containers yet").waitFor();
+}
+
 async function run() {
   const dir = mkdtempSync(join(tmpdir(), "azemu-ui-"));
   const bus = process.env.SERVICE_BUS ? ["--service-bus-port", "0"] : [];
   const tls = process.env.COSMOS_TLS;
-  const cosmos = tls ? ["--cosmos-port", "0", "--tls-cert", join(tls, "server.pem"),
-    "--tls-key", join(tls, "server.key")] : [];
+  const cert = process.env.EVENT_GRID_TLS || tls;
+  const https = cert ? ["--tls-cert", join(cert, "server.pem"), "--tls-key", join(cert, "server.key")] : [];
+  if (tls) https.push("--cosmos-port", "0");
+  let receiver;
+  if (process.env.EVENT_GRID_TLS) {
+    receiver = createServer((req, res) => {
+      req.resume();
+      if (req.method === "OPTIONS") {
+        res.writeHead(200, {"WebHook-Allowed-Origin":"*", "WebHook-Allowed-Rate":"*"});
+      } else {
+        res.writeHead(400); // Exercise terminal delivery and the real Blob handoff.
+      }
+      res.end();
+    });
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    const template = join(dir, "template.json");
+    const plan = JSON.parse(readFileSync(join(__dirname, "../../backend/examples/template.json")));
+    const account = plan.resources[0];
+    account.resources = account.resources.filter(r => r.type === "blobServices");
+    writeFileSync(template, JSON.stringify(plan));
+    https.push("--template", template);
+    const topics = join(dir, "topics.json");
+    writeFileSync(topics, JSON.stringify([{name:"alerts", schema:"CloudEvent", key:"local-test-key",
+      subscriptions:[{name:"audit", endpoint:"http://127.0.0.1:" + receiver.address().port,
+        filter:{includedEventTypes:["Created"]}, deadLetterContainer:"documents"}]}]));
+    https.push("--event-grid-port", "0", "--event-grid-topics", topics);
+  }
   const server = spawn(process.env.AZEMU_BIN || "backend/target/debug/azemu",
     ["start", "--portal", "--port", "0", "--queue-port", "0", "--table-port", "0",
-      "--portal-port", "0", "--data-dir", dir, ...cosmos, ...bus], { stdio: ["ignore", "pipe", "inherit"] });
+      "--portal-port", "0", "--data-dir", dir, ...https, ...bus], { stdio: ["ignore", "pipe", "inherit"] });
   let browser;
   try {
     const urls = [];
@@ -497,13 +565,16 @@ async function run() {
       if (process.env.SHOTS) await page.screenshot({path: join(process.env.SHOTS, name + ".png"), animations:"disabled"});
     };
     await page.goto(urls[3]);
-    await page.getByText("No containers yet").waitFor();
+    if (receiver) await page.locator("tbody .link").getByText("documents").waitFor();
+    else await page.getByText("No containers yet").waitFor();
     if (process.env.PORTAL_BENCH === "1") {
       await measure(page, server.pid);
       assert.deepEqual(errors, []);
       return;
     }
     assert.equal(await page.locator("#servicebus-home").isVisible(), !!bus.length);
+    assert.equal(await page.locator("#eventgrid-home").isVisible(), !!process.env.EVENT_GRID_TLS);
+    if (process.env.EVENT_GRID_TLS) await eventGridExplorer(page, click, shot);
     if (bus.length) await serviceBusExplorer(page, click, shot);
     const scheme = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     await page.emulateMedia({colorScheme:"light"});
@@ -781,6 +852,7 @@ async function run() {
     assert.deepEqual(errors, []);
     console.log("Portal connections, Blob, Queue and Table lifecycles passed");
   } finally {
+    receiver?.close();
     await browser?.close();
     if (server.exitCode === null && server.kill()) await once(server, "exit");
     rmSync(dir, { recursive: true, force: true });

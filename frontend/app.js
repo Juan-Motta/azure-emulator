@@ -4,6 +4,7 @@ import * as queues from "./queue.js";
 import { $, dialog, content, el, icon, button, panel, copy, pairs, field, mutation } from "./ui.js";
 import * as tables from "./table.js";
 import * as cosmos from "./cosmos-view.js";
+import * as eventGrid from "./eventgrid.js";
 import * as serviceBus from "./servicebus.js";
 import * as tableView from "./table-view.js";
 
@@ -135,6 +136,7 @@ const t = translator({
 let config, view;
 const services = ["blob", "queue", "table"];
 function serviceLabel(key) {
+  if (key === "eventgrid") return "Event Grid";
   return key === "servicebus" ? "Service Bus" : key[0].toUpperCase() + key.slice(1);
 }
 function connections() {
@@ -144,7 +146,7 @@ function connections() {
     const row = el("div", null, "pair");
     const service = serviceLabel(key);
     const endpoint = t("{service} endpoint").replace("{service}", service);
-    const action = t("Copy {service} endpoint").replace("{service}", language === "es" || key === "servicebus" ? service : key);
+    const action = t("Copy {service} endpoint").replace("{service}", language === "es" || key === "servicebus" || key === "eventgrid" ? service : key);
     row.append(el("b", endpoint), copy(action, config[key], true));
     content.append(row, el("code", config[key]));
   }
@@ -182,6 +184,9 @@ function goQueue(queue = "", prefix = "", marker = "") {
 }
 function goTable(table = "", partition = "", row = "", marker = "", prefix = "") {
   navigate({service: "table", table, partition, row, marker, prefix});
+}
+function goGrid(target = {}, marker = "") {
+  navigate({service: "eventgrid", ...target, marker});
 }
 function goBus(target = {kind: "queue"}, marker = "") {
   navigate({service: "servicebus", ...target, marker});
@@ -263,6 +268,7 @@ async function refresh({keepDrafts = false} = {}) {
   menu(false);
   dialog.close();
   const params = new URLSearchParams(location.hash.slice(1));
+  const grid = params.get("service") === "eventgrid" ? eventGrid.route(params) : null;
   const bus = params.get("service") === "servicebus" ? serviceBus.route(params) : null;
   const isCosmos = params.get("service") === "cosmos";
   const database = isCosmos ? params.get("database") || "" : "";
@@ -274,13 +280,13 @@ async function refresh({keepDrafts = false} = {}) {
   const partition = table ? params.get("partition") || "" : "";
   const row = table ? params.get("row") || "" : "";
   const queue = isQueue ? params.get("queue") || "" : "";
-  const container = bus || isCosmos || isQueue || isTable ? "" : params.get("container") || "";
+  const container = grid || bus || isCosmos || isQueue || isTable ? "" : params.get("container") || "";
   const folder = container ? params.get("folder") || "" : "";
   const prefix = queue || table ? "" : params.get("prefix") || "";
   const marker = isCosmos ? history.state?.marker || "" : queue ? "" : params.get("marker") || "";
-  const current = view = {bus, isCosmos, database, collection, sql, marker, container, folder, prefix, isQueue, queue, isTable, table, partition, row};
-  const selected = bus ? $("#servicebus-home") : isCosmos ? $("#cosmos-home") : isTable ? $("#table-home") : isQueue ? $("#queue-home") : $("#home");
-  const symbol = bus ? "servicebus" : isCosmos ? "cosmos" : isTable ? "tables" : isQueue ? "queues" : "box";
+  const current = view = {grid, bus, isCosmos, database, collection, sql, marker, container, folder, prefix, isQueue, queue, isTable, table, partition, row};
+  const selected = grid ? $("#eventgrid-home") : bus ? $("#servicebus-home") : isCosmos ? $("#cosmos-home") : isTable ? $("#table-home") : isQueue ? $("#queue-home") : $("#home");
+  const symbol = grid ? "eventgrid" : bus ? "servicebus" : isCosmos ? "cosmos" : isTable ? "tables" : isQueue ? "queues" : "box";
   const tree = $("#tree");
   if (tree.previousElementSibling !== selected) {
     tree.replaceChildren();
@@ -289,8 +295,8 @@ async function refresh({keepDrafts = false} = {}) {
   $("aside [aria-current]")?.removeAttribute("aria-current");
   selected.setAttribute("aria-current", "page");
   $(".title use").setAttribute("href", "#" + symbol);
-  $("#filter").hidden = !!(bus || isCosmos || queue || table);
-  $("#bus-send").hidden = $("#bus-switch").hidden = true;
+  $("#filter").hidden = !!(grid || bus || isCosmos || queue || table);
+  $("#grid-switch").hidden = $("#bus-send").hidden = $("#bus-switch").hidden = true;
   $("#query").hidden = true;
   $("#add").hidden = false;
   $("#prefix").placeholder = isTable ? t("Exact table name") : t("Filter by prefix");
@@ -301,6 +307,7 @@ async function refresh({keepDrafts = false} = {}) {
     $("#row").value = row;
     $("#prefix").value = prefix;
   }
+  $("table").classList.toggle("eventgrid", !!grid);
   $("table").classList.toggle("entities", !!(table || collection));
   $("#receive").hidden = $("#clear").hidden = $("#peek-note").hidden = !queue;
   $("#clear").disabled = true;
@@ -321,13 +328,10 @@ async function refresh({keepDrafts = false} = {}) {
       const settings = await api.config();
       if (view !== current) return;
       config = settings;
-      if (config.cosmos) {
-        $("#cosmos-home").hidden = false;
-        services.push("cosmos");
-      }
-      if (config.servicebus) {
-        $("#servicebus-home").hidden = false;
-        services.push("servicebus");
+      for (const key of ["cosmos", "servicebus", "eventgrid"]) {
+        if (!config[key]) continue;
+        $("#" + key + "-home").hidden = false;
+        services.push(key);
       }
       $("#account").textContent = config.account;
       $("#connections").onclick = connections;
@@ -337,10 +341,12 @@ async function refresh({keepDrafts = false} = {}) {
         $("#endpoints").append(endpoint);
       }
     }
-    if (bus) {
-      if (!config.servicebus) return go();
-      serviceBus.prepare(bus, goBus);
-      const {items, next, id} = await serviceBus.page(bus, marker);
+    if (grid || bus) {
+      if (!(grid ? config.eventgrid : config.servicebus)) return go();
+      const explorer = grid ? eventGrid : serviceBus;
+      const open = grid ? goGrid : goBus;
+      explorer.prepare(grid || bus, open);
+      const {items, next, id, schema} = await explorer.page(grid || bus, marker);
       if (view !== current) return;
       if (marker && !items.length && !next) {
         params.delete("marker");
@@ -348,7 +354,8 @@ async function refresh({keepDrafts = false} = {}) {
         return refresh();
       }
       current.generation = id;
-      const empty = serviceBus.grid(current, items, goBus, next);
+      current.schema = schema;
+      const empty = explorer.grid(current, items, open, next, go);
       status.textContent = "";
       return pageControls(current, items.length, next, empty);
     }
@@ -414,7 +421,7 @@ function pageControls(current, n, next, [title, help], clipped = false) {
   $("#count").textContent = queue || (current.bus && serviceBus.isPeek(current.bus)) ? n + t(" shown (peek)") :
     n + (n === 1 ? t(" item") : t(" items")) + (next || marker ? t(" on this page") : "");
   if (clipped) $("#count").append(t(" · Open an entity for all properties"));
-  const page = cursor => current.bus ? goBus(current.bus, cursor)
+  const page = cursor => current.grid ? goGrid(current.grid, cursor) : current.bus ? goBus(current.bus, cursor)
     : isCosmos ? goCosmos(database, collection, sql, cursor) : filter(prefix, cursor);
   $("#next").disabled = !next;
   $("#next").onclick = () => page(next);
@@ -703,6 +710,7 @@ dialog.onclose = () => {
 };
 $("#home").onclick = () => go();
 $("#queue-home").onclick = () => goQueue();
+$("#eventgrid-home").onclick = () => goGrid();
 $("#servicebus-home").onclick = () => goBus();
 $("#cosmos-home").onclick = () => goCosmos();
 $("#table-home").onclick = () => goTable();
@@ -712,7 +720,8 @@ $("#keys").onsubmit = event => {
 };
 $("#reset-keys").onclick = () => goTable(view.table);
 dialog.addEventListener("saved", async () => {
-  if (!view.bus && !view.isCosmos && !view.isQueue && !view.isTable) return go(view.container, view.folder);
+  if (view.grid && view.marker) return goGrid(view.grid);
+  if (!view.grid && !view.bus && !view.isCosmos && !view.isQueue && !view.isTable) return go(view.container, view.folder);
   const row = document.activeElement.closest("tbody tr")?.sectionRowIndex;
   const pending = refresh();
   const current = view;
@@ -723,7 +732,8 @@ dialog.addEventListener("saved", async () => {
 });
 $("#refresh").onclick = refresh;
 $("#add").onclick = () => {
-  if (view.bus) serviceBus.add(view);
+  if (view.grid) eventGrid.add(view);
+  else if (view.bus) serviceBus.add(view);
   else if (view.isCosmos) cosmos.add(view);
   else if (view.table) tableView.editor(view.table, null, view);
   else if (view.isTable) tableView.create();

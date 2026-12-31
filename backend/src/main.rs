@@ -475,11 +475,12 @@ async fn start_server(
         portal::router(
             db.clone(),
             host,
-            blob_url,
-            queue_url,
-            table_url,
+            (blob_url, queue_url, table_url),
             cosmos_host,
             portal_bus,
+            urls.iter()
+                .find(|(name, _)| *name == "eventGrid")
+                .map(|(_, url)| (url.clone(), published.clone())),
         )
     } else {
         Router::new()

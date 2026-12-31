@@ -23,6 +23,14 @@ The globe selects **English** or **Español**. The portal initially follows the 
 
 Listings show placeholder rows after 180 ms. The portal follows the system reduced-motion preference for transitions and loading effects. Service data, SQL, property names and protocol codes stay unchanged in both languages.
 
+## Try Event Grid
+
+Add `--portal` to the [Event Grid startup example](../backend/docs/event-grid.md#publish-an-event). **Event Grid** appears only when enabled. Configure topics, subscriptions and filters at startup, not in the portal.
+
+1. Open a topic and choose **Publish events**. Paste a JSON array matching the displayed schema, even for a single event. Publication persists the batch; it does not confirm webhook delivery.
+2. Open an event to inspect or copy its stored JSON (formatting whitespace may change). Newest events appear first. Use the sequence to distinguish repeated IDs.
+3. Choose **Subscriptions** and open a subscription to inspect its endpoint origin, filter and last processed sequence. If configured, **Dead letters** opens its folder in Blob Storage.
+
 ## Try Service Bus
 
 From `backend/`, run `cargo run --locked -- start --portal --service-bus-port 5672`. Open the fourth URL. **Service Bus** appears only when its listener is enabled. It is separate from **Queue Storage**.
@@ -114,7 +122,7 @@ The preview shows UTF-8 text without parsing or reformatting JSON. This preserve
 
 ## Development
 
-Edit the shared shell (`index.html`, `styles.css`, `app.js`, `ui.js`), HTTP helper (`api.js`) or service clients (`blob.js`, `queue.js`, `table.js`, `servicebus.js`, `cosmos.js`) and editors (`table-view.js`, `cosmos-view.js`) here. Rebuild and restart Rust to embed changes. No generated assets. See [architecture](../backend/docs/architecture.md#local-portal) and [HTTP contract](../backend/docs/portal-http.md).
+Edit the shared shell (`index.html`, `styles.css`, `app.js`, `ui.js`), HTTP helper (`api.js`) or service clients (`blob.js`, `queue.js`, `table.js`, `servicebus.js`, `eventgrid.js`, `cosmos.js`) and editors (`table-view.js`, `cosmos-view.js`) here. Rebuild and restart Rust to embed changes. No generated assets. See [architecture](../backend/docs/architecture.md#local-portal) and [HTTP contract](../backend/docs/portal-http.md).
 
 From the repository root, with a debug build and Node 22.18+:
 
@@ -131,6 +139,8 @@ npm install --prefix "$tools" playwright
 "$tools/node_modules/.bin/playwright" install chromium
 NODE_PATH="$tools/node_modules" node frontend/tests/portal.cjs
 ```
+
+Set `EVENT_GRID_TLS="$tls"` to exercise Event Grid with a local test topic and the certificate files described below. The test starts a loopback webhook that rejects notifications and checks the resulting dead letters in Blob Storage. When testing both HTTPS services, use the same certificate directory.
 
 Set `SERVICE_BUS=1` when running `node frontend/tests/portal.cjs` to exercise queue and topic lifecycles, message previews, DLQ navigation and Spanish dark mode at 320 px. It can be combined with `COSMOS_TLS`.
 

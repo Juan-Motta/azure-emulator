@@ -10,6 +10,7 @@ The first three are Blob, Queue and Table account endpoints. Without `--portal`,
 | Table | `--table-port` | 10002 |
 | Portal | `--portal-port` (requires `--portal`) | 8080 |
 | Service Bus | `--service-bus-port` | Disabled |
+| Event Grid | `--event-grid-port` (requires TLS certificate and key) | Disabled |
 | Cosmos DB | `--cosmos-port` (requires TLS certificate and key) | Disabled |
 
 Use `0` on any flag to select a free port. All listeners bind to IPv4 loopback.
@@ -108,3 +109,23 @@ signs requests in process and passes them to the Gateway, not to a network proxy
 - To browse documents, [POST a query](cosmos.md#phase-4--basic-sql-queries)
   rather than GET the collection. Replay `x-ms-continuation` unchanged with the
   same query and partition scope for the next page.
+
+## Event Grid
+
+With `--event-grid-port`, the portal config includes `eventgrid` (HTTPS base URL).
+Otherwise the field is absent and the guarded route returns 404. Use
+`X-Azemu-Portal: 1` on the portal listener. These private routes do not require
+a topic key; the public HTTPS publishing endpoint still does.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/eventgrid` | Topics by name, with their schema. |
+| `GET /api/eventgrid?topic=orders` | Event summaries by descending sequence, without payloads. |
+| `GET /api/eventgrid?topic=orders&sequence=42` | Stored JSON object, scoped to the topic. |
+| `GET /api/eventgrid?topic=orders&subscriptions=1` | Filters, last processed cursor, webhook origin and optional dead-letter container. |
+| `POST /api/eventgrid?topic=orders` | A JSON array in the [topic's media type](event-grid.md#local-contract). HTTP 200 after commit. |
+
+Lists return up to 25 `items`. Pass the non-null `next` value as `marker` for
+the next page. Sequences and cursors are strings. A cursor includes filtered
+events, not just successful deliveries. Inspect dead letters with the existing
+Blob explorer under `<topic>/<subscription>/`.

@@ -21,7 +21,7 @@ function icon(id) {
   const use = document.createElementNS(svg.namespaceURI, "use");
   use.setAttribute("href", "#" + id);
   svg.append(use);
-  svg.classList.add(["box", "cube", "cosmos", "servicebus", "folder", "queues", "tables"].includes(id) ? "glyph" : "icon");
+  svg.classList.add(["box", "cube", "cosmos", "servicebus", "eventgrid", "folder", "queues", "tables"].includes(id) ? "glyph" : "icon");
   svg.setAttribute("aria-hidden", "true");
   return svg;
 }

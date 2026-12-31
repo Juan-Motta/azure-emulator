@@ -14,6 +14,7 @@
     <symbol id="theme-icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path fill="currentColor" stroke="none" d="M10 2a8 8 0 0 0 0 16Z"/></symbol>
     <symbol id="back" viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></symbol>
     <symbol id="cube" viewBox="0 0 24 24"><path fill="#54bbfc" d="m12 1 11 5.5L12 12 1 6.5z"/><path fill="#1282d5" d="M1 8l10 5v10L1 18z"/><path fill="#00539d" d="m23 8-10 5v10l10-5z"/></symbol>
+    <symbol id="eventgrid" viewBox="0 0 24 24"><path stroke="#1077bd" stroke-width="2" d="M4 4l16 16M4 20 20 4"/><path fill="#1282d5" d="M1 1h6v6H1zm16 0h6v6h-6zM1 17h6v6H1zm16 0h6v6h-6z"/><path fill="#00539d" d="m12 6 6 6-6 6-6-6z"/></symbol>
     <symbol id="servicebus" viewBox="0 0 24 24"><path d="M5 12h7V5h7m-7 7v7h7" stroke="#1077bd" stroke-width="2" fill="none"/><rect x="1" y="8" width="8" height="8" rx="2" fill="#00539d"/><rect x="15" y="1" width="8" height="8" rx="2" fill="#1282d5"/><rect x="15" y="15" width="8" height="8" rx="2" fill="#1282d5"/></symbol>
     <symbol id="cosmos" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#0787e2"/><path d="M5 16a8 8 0 0 0 14-8Q16 15 5 16" fill="#0757ad"/><ellipse cx="12" cy="12" rx="12" ry="3.8" transform="rotate(-32 12 12)" stroke="#55ceff" stroke-width="1.7" fill="none"/><circle cx="8.5" cy="8" r="1.8" fill="#84eaff"/></symbol>
     <symbol id="box" viewBox="0 0 24 24"><path fill="#1077bd" d="M2 6h20v15H2z"/><path fill="#50bef5" d="M1 3h22v5H1z"/><path stroke="white" stroke-width="2" d="M8 12h8"/></symbol>
@@ -63,6 +64,7 @@
         <button id="table-home"><svg aria-hidden="true" class="glyph"><use href="#tables"/></svg>Table Storage</button>
         <button id="cosmos-home" hidden><svg aria-hidden="true" class="glyph"><use href="#cosmos"/></svg>Cosmos DB</button>
         <button id="servicebus-home" hidden><svg aria-hidden="true" class="glyph"><use href="#servicebus"/></svg>Service Bus</button>
+        <button id="eventgrid-home" hidden><svg aria-hidden="true" class="glyph"><use href="#eventgrid"/></svg>Event Grid</button>
         <div id="tree"></div>
       </nav>
       <section id="endpoints"><h2 data-es="Puntos de conexión locales">Local endpoints</h2></section>
@@ -75,6 +77,7 @@
           <button id="add" class="primary" disabled data-es="Crear contenedor">Create container</button>
           <button id="bus-send" hidden data-es="Enviar mensaje">Send message</button>
           <button id="bus-switch" hidden></button>
+          <button id="grid-switch" hidden></button>
           <button id="receive" hidden><svg aria-hidden="true" class="icon"><use href="#download"/></svg><span data-es="Recibir">Receive</span></button>
           <button id="clear" hidden><svg aria-hidden="true" class="icon"><use href="#trash"/></svg><span data-es="Borrar mensajes">Clear messages</span></button>
           <button id="refresh"><svg aria-hidden="true" class="icon"><use href="#refresh-icon"/></svg><span data-es="Actualizar">Refresh</span></button>
