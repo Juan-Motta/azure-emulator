@@ -17,6 +17,7 @@ Open the fourth URL. Look for `documents/hello.txt` in Blob Storage, two message
 - [Docker and Compose](docs/distribution.md#docker-and-compose) · run the portal and Storage from a native Linux archive
 - [Install azemu](docs/distribution.md#install-azemu) · macOS, Linux and Windows, from a release or offline bundle
 - [Native packages and releases](docs/distribution.md) · verify SHA-256 checksums, run a portable archive or prepare a release
+- [v1.1 integrated validation](docs/v1.1.md) · Event Grid publishers, recovery, mixed-service restart and resource measurements
 - [v1.0 integrated validation](docs/v1.0.md) · installation lifecycle, 24 SDK scenarios, regressions and resource usage
 - [v0.9 integrated validation](docs/v0.9.md) · SDK versions, regression results and resource measurements
 - [Compatibility runner](docs/compatibility.md) · three Storage REST checks and 24 SDK checks across Python, JavaScript and .NET

@@ -24,12 +24,19 @@ class ResourceBench(unittest.TestCase):
             with patch.object(subprocess, "check_output", return_value=b"2097152\r\n125000\r\n"):
                 self.assertEqual(bench.windows_usage(123), (2, 12.5))
 
-    def probe(self, *args, **env):
+    def probe(self, *args, service="blob", **env):
         return subprocess.run(
             [sys.executable, "-B", Path(__file__).with_name("resource_bench.py"),
-             "--service", "blob", "--output", "json", *args],
+             "--service", service, "--output", "json", *args],
             env={**os.environ, **env}, capture_output=True, text=True, timeout=30,
         )
+
+    def test_event_grid(self):
+        result = self.probe("--iterations", "3", service="event-grid")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row, = json.loads(result.stdout)["results"]
+        self.assertEqual(row["service"], "event-grid")
+        self.assertGreater(row["ops_s"], 0)
 
     def test_single_operation(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import select
 import signal
+import sqlite3
 import ssl
 from statistics import median
 import subprocess
@@ -25,7 +26,8 @@ from integrated import call
 from rest import request
 from table_rest import ENTITY, ITEM, send
 
-TLS = {"app-config", "vault", "identity", "cosmos"}
+SERVICES = (*CASES, "event-grid")
+TLS = {"app-config", "vault", "identity", "cosmos", "event-grid"}
 START_TIMEOUT = 30
 
 
@@ -109,13 +111,25 @@ def workload(stack, service, urls, app):
         orders = client.get_database_client("Store").get_container_client("Orders")
         return lambda: orders.read_item("same", partition_key="a")["value"] == 1
 
-    endpoint = urlsplit(urls["appConfig" if service == "app-config" else service])
+    key = {"app-config": "appConfig", "event-grid": "eventGrid"}.get(service, service)
+    endpoint = urlsplit(urls[key])
     if service in TLS:
         tls = ssl.create_default_context(cafile="ca.pem")
         conn = HTTPSConnection(endpoint.netloc, context=tls, timeout=10)
     else:
         conn = HTTPConnection(endpoint.netloc, timeout=10)
     stack.enter_context(closing(conn))
+    if service == "event-grid":
+        body = json.dumps([dict(id="1", eventType="Created", subject="/orders",
+                                eventTime="2026-01-01T00:00:00Z", data="x" * 1024)])
+        headers = {"Content-Type": "application/json", "aeg-sas-key": "orders-key"}
+
+        def publish_event():
+            conn.request("POST", "/api/events?api-version=2018-01-01", body, headers)
+            with conn.getresponse() as response:
+                return response.status == 200 and not response.read()
+
+        return publish_event
     if service == "identity":
         return lambda: bool(issue(conn, app, "vault.azure.net"))
     if service in ("app-config", "vault"):
@@ -151,6 +165,9 @@ def measure(binary, service, iterations):
     if service in TLS:
         certificate()
         args.extend(["--tls-cert", "server.pem", "--tls-key", "server.key"])
+    if service == "event-grid":
+        Path("topics.json").write_text(json.dumps([dict(name="orders", schema="EventGrid", key="orders-key")]))
+        args.extend(["--event-grid-topics", "topics.json"])
     app = None
     if service == "cosmos":
         args.extend(["--ephemeral", "--fixtures", TESTS / "cosmos/fixtures.json"])
@@ -190,6 +207,11 @@ def measure(binary, service, iterations):
         raise TimeoutError("server shutdown timed out")
     if sys.platform != "win32" and proc.returncode not in (0, -signal.SIGTERM):
         raise RuntimeError(f"server exited with status {proc.returncode}")
+    if service == "event-grid":
+        with closing(sqlite3.connect("state/blob.sqlite")) as db:
+            count, = db.execute("SELECT COUNT(*) FROM event_grid_events WHERE topic='orders'").fetchone()
+            if count != iterations + 1:
+                raise ValueError("published event count mismatch")
     return dict(service=service, startup_ms=round(startup * 1000, 3),
                 peak_rss_mib=round(usage[0], 2), cpu_ms=round(usage[1], 3),
                 ops_s=round(iterations * 1000 / sum(samples), 1),
@@ -200,7 +222,7 @@ def main():
     signal.signal(signal.SIGINT, cancel)
     signal.signal(signal.SIGTERM, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--service", choices=CASES, help="default: all services, sequentially")
+    parser.add_argument("--service", choices=SERVICES, help="default: all services, sequentially")
     parser.add_argument("--iterations", type=int, default=100, help="timed requests per service (default: 100)")
     parser.add_argument("--output", choices=("text", "json"), default="text")
     args = parser.parse_args()
@@ -214,7 +236,7 @@ def main():
     except (OSError, subprocess.SubprocessError) as error:
         parser.error(f"check AZEMU_BIN ({binary}): {error}")
     results = []
-    for service in [args.service] if args.service else CASES:
+    for service in [args.service] if args.service else SERVICES:
         try:
             with TemporaryDirectory() as tmp, chdir(tmp):
                 results.append(measure(binary, service, args.iterations))

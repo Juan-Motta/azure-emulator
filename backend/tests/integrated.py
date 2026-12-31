@@ -1,4 +1,4 @@
-"""Exercise all seven services together on disposable state. Run from backend/."""
+"""Exercise eight services together on disposable state. Run from backend/."""
 import argparse
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +23,7 @@ from rest import request
 from table_rest import send
 
 N = 25
+GRID = "/api/eventgrid?topic=orders"
 BUS = "/api/servicebus?kind=queue&name=orders"
 DB = "/api/cosmos/dbs"
 COLLS = DB + "/Store/colls"
@@ -31,12 +32,14 @@ PK = {**PORTAL, "x-ms-documentdb-partitionkey": '["west"]'}
 
 
 @contextmanager
-def server(root, app):
+def server(root, app, topics=None):
     args = [BINARY, "start", "--output", "json", "--data-dir", root / "state", "--portal",
             "--tls-cert", root / "server.pem", "--tls-key", root / "server.key"]
     for flag in ("port", "queue-port", "table-port", "portal-port", "app-config-port",
-                 "vault-port", "cosmos-port", "service-bus-port"):
+                 "vault-port", "cosmos-port", "service-bus-port", "event-grid-port"):
         args.extend(["--" + flag, "0"])
+    if topics:
+        args.extend(["--event-grid-topics", topics])
     if app:
         args.extend(["--identity-port", "0"])
     tls = ssl.create_default_context(cafile=str(root / "ca.pem"))
@@ -64,8 +67,10 @@ def server(root, app):
                 vault.token = issue(auth, app, "vault.azure.net")
         info = call(portal, "GET", "/api/config")
         assert info["cosmos"] == urls["cosmos"] and info["servicebus"] == bus_url
+        assert info["eventgrid"] == urls["eventGrid"]
         # The Cosmos and Service Bus workers need independent portal connections.
-        yield connect("blob"), connect("queue"), connect("table"), portal, config, vault, connect("portal")
+        yield (connect("blob"), connect("queue"), connect("table"), portal, config, vault,
+               connect("portal"), connect("eventGrid"))
 
 
 def call(conn, method, path, value=None, headers=PORTAL):
@@ -90,7 +95,9 @@ def call(conn, method, path, value=None, headers=PORTAL):
 
 
 def validate(root, app=None):
-    with server(root, app) as (blob, queue, table, portal, config, vault, bus):
+    topics = root / "topics.json"
+    topics.write_text(json.dumps([dict(name="orders", schema="EventGrid", key="orders-key")]))
+    with server(root, app, topics) as (blob, queue, table, portal, config, vault, bus, grid):
         assert request(blob, "PUT", "?restype=container")[0] == 201
         assert request(queue, "PUT", "")[0] == 201
         assert send(table, "POST", "Tables", {"TableName": "Orders"})[0] == 201
@@ -117,19 +124,27 @@ def validate(root, app=None):
                     call(config, "PUT", f"/kv/k{key}?api-version=1.0", {"value": key})
                 elif service is vault:
                     call(vault, "PUT", f"/secrets/s{key}?api-version=7.4", {"value": key})
+                elif service is grid:
+                    event = dict(id=key, subject="/orders", eventType="Created",
+                                 eventTime="2026-01-01T00:00:00Z", data={"n": i})
+                    grid.request("POST", "/api/events?api-version=2018-01-01", json.dumps([event]),
+                                 {"Content-Type": "application/json", "aeg-sas-key": "orders-key"})
+                    with grid.getresponse() as response:
+                        assert response.status == 200 and not response.read()
                 else:
                     bus.request("POST", target, key.encode(), PORTAL)
                     with bus.getresponse() as response:
                         assert response.status == 204 and not response.read()
 
-        services = [blob, queue, table, portal, config, vault, bus]
+        services = [blob, queue, table, portal, config, vault, bus, grid]
         start = perf_counter()
         with ThreadPoolExecutor(max_workers=len(services)) as pool:
             list(pool.map(write, services))
         print(f"{len(services)*N} mixed writes: {(perf_counter()-start)*1000:.1f} ms")
         original = call(portal, "GET", DOCS + "/0", headers=PK)
 
-    with server(root, app) as (blob, queue, table, portal, config, vault, bus):
+    # Restart without the topic file: both the topic and its events must persist.
+    with server(root, app) as (blob, queue, table, portal, config, vault, bus, _):
         status, xml, _ = request(queue, "GET", f"/messages?peekonly=true&numofmessages={N}")
         assert status == 200
         assert sorted(int(t.text) for t in ElementTree.fromstring(xml).iter("MessageText")) == list(range(N))
@@ -143,7 +158,13 @@ def validate(root, app=None):
         assert call(portal, "GET", DOCS + "/0", headers=PK) == original
         page = call(bus, "GET", BUS)
         assert page["next"] is None and [item["body"] for item in page["items"]] == list(map(str, range(N)))
-        print("All seven services and Cosmos metadata survived restart")
+        history = call(portal, "GET", GRID)
+        assert history["next"] is None
+        assert [item["id"] for item in history["items"]] == [str(i) for i in reversed(range(N))]
+        for item in history["items"]:
+            event = call(portal, "GET", GRID + "&sequence=" + item["sequence"])
+            assert event["id"] == item["id"] and event["data"]["n"] == int(item["id"])
+        print("All eight services and Cosmos metadata survived restart")
 
         for name, operation in [
             ("point", lambda: call(portal, "GET", DOCS + "/0", headers=PK)["n"]),

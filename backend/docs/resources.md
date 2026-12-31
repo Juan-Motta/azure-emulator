@@ -9,12 +9,13 @@ cargo build --release --locked
 export AZEMU_BIN="$PWD/target/release/azemu"
 python3 -B tests/resource_bench_test.py
 python3 -B tests/resource_bench.py --service blob
+python3 -B tests/resource_bench.py --service event-grid --iterations 1000
 
 # In the Python environment from the compatibility checks:
 python3 -B tests/resource_bench.py --iterations 1000 --output json > resources.json
 ```
 
-The default is 100 timed operations per service. Storage needs only the standard library. HTTPS workloads also need OpenSSL; Cosmos and Service Bus use the Python packages from the [compatibility setup](compatibility.md).
+The default is 100 timed operations per service. The [Event Grid workload](v1.1.md#resource-measurements) publishes one event with a 1 KiB data string per HTTPS request to a topic without subscriptions. It checks the persisted event count after shutdown, including the warm-up. Storage needs only the standard library. HTTPS workloads also need OpenSSL; Cosmos and Service Bus use the Python packages from the [compatibility setup](compatibility.md).
 
 Both formats include the selected binary's `--version` output (`emulator` in JSON). Check it before comparing builds. The version check runs before timing and has a 10-second limit. Identity application creation and receipt of the complete endpoint JSON each have a 30-second limit.
 
