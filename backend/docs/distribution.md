@@ -128,7 +128,7 @@ Use `python3` or `py -3` if necessary. By default the packager reads `target/rel
 
 ## Phase 6 results
 
-[Integrated validation of 1.0.0](v1.0.md) passed locally on macOS ARM64. Publication is separate from validation.
+[Integrated validation of 1.0.0](v1.0.md) passed on all five native targets, including Docker on both Linux architectures. The full SDK and resource suites ran on macOS ARM64. Publication was skipped.
 
 ## Phase 5 results
 
