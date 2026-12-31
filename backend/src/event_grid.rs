@@ -22,6 +22,7 @@ use sqlx::SqlitePool;
 use std::{io::Read, path::Path};
 
 const LIMIT: usize = 1024 * 1024;
+const MAX_EVENTS: usize = 5_000;
 const BAD: StatusCode = StatusCode::BAD_REQUEST;
 const UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
@@ -256,7 +257,9 @@ async fn ingest(
         .map_err(|err| err.0)?;
     let json = std::str::from_utf8(&bytes).map_err(|_| BAD)?;
     let events: Vec<Envelope> = serde_json::from_str(json).map_err(|_| BAD)?;
-    if events.is_empty() || !events.iter().all(|event| valid_event(event, cloud)) {
+    if !(1..=MAX_EVENTS).contains(&events.len())
+        || !events.iter().all(|event| valid_event(event, cloud))
+    {
         return Err(BAD);
     }
     drop(events);

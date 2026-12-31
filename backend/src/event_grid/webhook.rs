@@ -92,12 +92,18 @@ impl Definition {
         {
             return Err("invalid Event Grid event type filter".into());
         }
+        // Existing subscriptions must let Blob start so a removed DLQ can be restored.
         if let Some(container) = &self.dead_letter_container
-            && sqlx::query("SELECT 1 FROM containers WHERE name=?")
-                .bind(container)
-                .fetch_optional(&mut *db)
-                .await?
-                .is_none()
+            && sqlx::query(
+                "SELECT 1 FROM containers WHERE name=?
+                 UNION ALL SELECT 1 FROM event_grid_subscriptions WHERE topic=? AND name=?",
+            )
+            .bind(container)
+            .bind(topic)
+            .bind(&name)
+            .fetch_optional(&mut *db)
+            .await?
+            .is_none()
         {
             return Err("missing Event Grid dead-letter container".into());
         }

@@ -139,6 +139,7 @@ class EventGridPortal(PortalServer):
         for invalid in [{}, {**headers, "Origin": "https://example.org"}, {**headers, "Host": "example.org"}]:
             self.check(403, "POST", orders, batch, invalid)
         self.check(400, "POST", orders, json.dumps([event, {}]), headers)
+        self.check(400, "POST", orders, json.dumps([event] * 5001), headers)
         self.check(413, "POST", orders, " " * (1024 * 1024 + 1), headers)
         self.assertEqual(get(orders)["items"], [])
         self.check(200, "POST", orders, batch, headers)

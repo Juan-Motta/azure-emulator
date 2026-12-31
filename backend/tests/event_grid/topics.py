@@ -160,6 +160,13 @@ with tempfile.TemporaryDirectory() as directory:
         assert sorted(zip(ids[::2], ids[1::2])) == [(f"{i}-a", f"{i}-b") for i in range(8)]
         with server() as host:
             large_batch(host)
+            headers = dict(key="alerts-key", media="application/cloudevents-batch+json")
+            batch = [dict(id=str(i), type="Alert", source="/alerts", specversion="1.0") for i in range(5000)]
+            before = records()
+            send(host, batch + [alert], 400, **headers)
+            assert records() == before
+            send(host, batch, **headers)
+            assert records() == before + [("alerts", event) for event in batch]
         print("Event Grid: both schemas, isolation, batch atomicity, limits and restart passed")
         if "--sdk" in sys.argv:
             sdk_checks(work)

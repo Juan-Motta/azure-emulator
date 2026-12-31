@@ -17,7 +17,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "config"))
 from probe import certificate, run
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rest import server, signed
+from rest import request, server, signed
 
 binary = Path(sys.argv[1]).resolve()
 work = Path.cwd()
@@ -239,6 +239,20 @@ def filters_and_dead_letters():
                 response = client.getresponse()
                 assert response.status == 200 and response.getheader("Content-Type") == "application/json"
                 assert response.read() == data
+            assert request(client, "DELETE", "?restype=container", resource="documents")[0] == 202
+        # Reapply the original subscriptions before Blob Storage can restore their DLQ.
+        extra = ["--event-grid-port", "0", "--tls-cert", "server.pem", "--tls-key", "server.key", *config]
+        with server("filtered", extra=extra) as client:
+            wait_for_ack("reject", 5, "filtered", "orders")
+            wait_for_ack("reject", 7, "filtered", "alerts")
+            assert request(client, "PUT", "?restype=container", resource="documents")[0] == 201
+        with start(*options, *config) as conn:
+            publish(conn, [dict(order, id="restored")])
+            assert received.get(timeout=5)[1][0]["id"] == "restored"
+            wait_for_ack("reject", 8, "filtered", "orders")
+            with closing(sqlite3.connect("filtered/blob.sqlite")) as db:
+                data, = db.execute("SELECT data FROM blobs WHERE container='documents'").fetchone()
+                assert json.loads(data)[0]["id"] == "restored"
         hook["filter"] = {}
         path.write_text(json.dumps([dict(grid, subscriptions=[hook])]))
         assert subprocess.run([*args, *options, *config], capture_output=True, timeout=5).returncode == 1

@@ -35,6 +35,7 @@ Expect HTTP 200 after commit. For an SDK, pass the full endpoint ending in `/api
 
 - Unlike Azure's per-topic hostnames, the shared listener selects the topic by its unique `aeg-sas-key`. The local path `/topics/orders/api/events` additionally checks that the key belongs to `orders`. Missing, wrong or conflicting credentials return 401.
 - Send a nonempty array to `POST /api/events?api-version=2018-01-01`. Use `application/json` for [Event Grid](https://learn.microsoft.com/en-us/azure/event-grid/event-schema) and `application/cloudevents-batch+json` for [CloudEvents 1.0](https://learn.microsoft.com/en-us/azure/event-grid/cloud-event-schema). The optional `overload` must match the schema (`EventGridEvent` or `cloudEvent`). Invalid envelopes, media types or queries return 400; requests over 1 MiB return 413.
+- The [custom topic batch limit](https://learn.microsoft.com/en-us/azure/event-grid/quotas-limits) is 5,000 events. A batch over this count but within 1 MiB returns 400 without storing any events.
 - Topic names are case-insensitive, 3–50 ASCII letters, digits or hyphens. Keys must be nonempty printable ASCII without spaces. The file is limited to 1 MiB. Only key hashes are stored; protect the plaintext JSON file.
 - Restart with the same data directory and port option, without needing the topics file. Reapplying identical definitions is safe. Conflicting keys or schema changes reject the entire import. Omitting a topic never deletes it.
 - Each batch is one SQLite insert in array order. Invalid batches write nothing. Repeated IDs are not deduplicated. Events accumulate until the local data is removed; use `--ephemeral` for disposable runs.
@@ -55,7 +56,7 @@ This is a local data-plane subset, not ARM management. Omit the Event Grid envel
 Add `--portal` to the start command above, open the printed portal URL and choose **Event Grid**. The explorer appears only when `--event-grid-port` is enabled.
 
 - Open a topic to browse events newest first. Select an event to inspect its stored JSON. The sequence distinguishes repeated event IDs.
-- Publish a JSON array in the topic's schema. The same 1 MiB limit and whole-batch validation apply as on the HTTPS endpoint. Success means persistence, not webhook delivery.
+- Publish a JSON array in the topic's schema. The same limits (5,000 events and 1 MiB) and whole-batch validation apply as on the HTTPS endpoint. Success means persistence, not webhook delivery.
 - Open **Subscriptions** to inspect filters and the last processed sequence. Only the endpoint origin is shown. If a dead-letter container is configured, open it in Blob Storage.
 
 Anyone with access to the local portal can read and publish events without a topic key. Keep the portal on loopback. The portal never needs the plaintext topic keys; external publishers still authenticate on the HTTPS endpoint. Configure topics and subscriptions at startup, not in the explorer.
@@ -129,6 +130,9 @@ to the start command from `backend/`. The publish example above matches.
   `deliveryAttempts` and `lastDeliveryOutcome` (lowercase for CloudEvents).
   This is a local subset of [Azure dead-lettering](https://learn.microsoft.com/en-us/azure/event-grid/delivery-and-retry):
   no Azure path layout, delivery timestamps, automatic replay or expiry.
+- The container must exist when creating a subscription. If it is later deleted,
+  restarting with the same definition preserves the cursor and lets Blob Storage
+  start so you can recreate the container. Conflicting definitions still fail.
 - The blob and cursor commit together. A failed write, including a removed
   container, pauses this subscription and retries storage without repeating the
   notification. Restore the container under the same name to resume. Without
