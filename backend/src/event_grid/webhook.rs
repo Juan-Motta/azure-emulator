@@ -2,9 +2,9 @@
 use crate::config_tls::unique;
 use axum::{
     body::{Body, to_bytes},
-    http::{Request, Uri},
+    http::{Request, StatusCode, Uri},
 };
-use futures_util::future::try_join_all;
+use futures_util::future::join_all;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::watch,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 use tokio_rustls::{
     TlsConnector,
@@ -28,6 +28,8 @@ use uuid::Uuid;
 
 const ORIGIN: &str = "eventgrid.azure.net";
 const MAX_HOOKS: usize = 64;
+const MAX_ATTEMPTS: u32 = 4;
+const VALIDATION_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,10 +127,25 @@ pub async fn deliver(
     db: SqlitePool,
     changes: watch::Receiver<()>,
 ) -> io::Result<()> {
-    try_join_all(hooks.into_iter().map(|hook| hook.run(&db, changes.clone())))
-        .await
-        .map_err(io::Error::other)?;
+    join_all(hooks.into_iter().map(|hook| hook.run(&db, changes.clone()))).await;
     Ok(())
+}
+
+// Storage failures pause only the affected subscription. Never hold a connection while sleeping.
+async fn retry_sql<T>(mut operation: impl AsyncFnMut() -> sqlx::Result<T>) -> T {
+    let mut delay = 1;
+    loop {
+        match operation().await {
+            Ok(value) => return value,
+            Err(_) => {
+                eprintln!(
+                    "Event Grid: subscription database operation failed; retrying in {delay}s"
+                );
+                sleep(Duration::from_secs(delay)).await;
+                delay = (delay * 2).min(30);
+            }
+        }
+    }
 }
 
 impl Hook {
@@ -139,54 +156,82 @@ impl Hook {
         )
     }
 
-    async fn run(mut self, db: &SqlitePool, mut changes: watch::Receiver<()>) -> sqlx::Result<()> {
+    async fn validate(&self) -> Instant {
+        let mut delay = 1;
+        while !self.send(None, 0).await.is_some_and(|s| s.is_success()) {
+            sleep(Duration::from_secs(delay)).await;
+            delay = (delay * 2).min(30);
+        }
+        Instant::now()
+    }
+
+    async fn run(mut self, db: &SqlitePool, mut changes: watch::Receiver<()>) {
         let topic_id = self.topic_id();
-        let mut validated = false;
+        let mut validated = Some(self.validate().await);
         let mut attempt = 1;
         loop {
-            if !validated {
-                if !self.send(None, 0).await {
-                    sleep(Duration::from_secs(2)).await;
-                    continue;
-                }
-                validated = true;
-            }
-            let next: Option<(i64, String)> = sqlx::query_as(
-                "SELECT sequence, CASE WHEN ? THEN body ELSE
-                     json_array(json_insert(body, '$.topic', ?, '$.metadataVersion', '1', '$.dataVersion', ''))
-                 END FROM event_grid_events
-                 WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 1",
-            )
-            .bind(self.cloud)
-            .bind(&topic_id)
-            .bind(&self.topic)
-            .bind(self.cursor)
-            .fetch_optional(db)
-            .await?;
+            let next: Option<(i64, String)> = retry_sql(async || {
+                sqlx::query_as(
+                    "SELECT sequence, CASE WHEN ? THEN body ELSE
+                         json_array(json_insert(body, '$.topic', ?, '$.metadataVersion', '1', '$.dataVersion', ''))
+                     END FROM event_grid_events
+                     WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 1",
+                )
+                .bind(self.cloud)
+                .bind(&topic_id)
+                .bind(&self.topic)
+                .bind(self.cursor)
+                .fetch_optional(db)
+                .await
+            }).await;
             let Some((sequence, body)) = next else {
                 // A publisher can disconnect between SQLite commit and notification.
                 if matches!(
                     timeout(Duration::from_secs(30), changes.changed()).await,
                     Ok(Err(_))
                 ) {
-                    return Ok(());
+                    return;
                 }
                 continue;
             };
-            if !self.send(Some(body), attempt).await {
-                attempt = attempt.saturating_add(1);
-                validated = false;
-                sleep(Duration::from_secs(2)).await;
-                continue;
+            if validated.is_none_or(|at| at.elapsed() >= VALIDATION_TTL) {
+                validated = Some(self.validate().await);
             }
-            sqlx::query("UPDATE event_grid_subscriptions SET cursor=? WHERE topic=? AND name=? AND cursor<?")
-                .bind(sequence).bind(&self.topic).bind(&self.name).bind(sequence).execute(db).await?;
+            let status = self.send(Some(body), attempt).await;
+            if status.is_none() {
+                validated = None;
+            }
+            match status.map(|s| s.as_u16()) {
+                Some(200..=299) => (),
+                Some(400 | 401 | 403 | 413) => self.discard(sequence, status),
+                _ if attempt >= MAX_ATTEMPTS => self.discard(sequence, status),
+                _ => {
+                    sleep(Duration::from_secs(1 << (attempt - 1))).await;
+                    attempt += 1;
+                    continue;
+                }
+            }
+            // Retry only the checkpoint, never the already completed HTTP request.
+            retry_sql(async || {
+                sqlx::query("UPDATE event_grid_subscriptions SET cursor=? WHERE topic=? AND name=? AND cursor<?")
+                    .bind(sequence).bind(&self.topic).bind(&self.name).bind(sequence)
+                    .execute(db).await
+            }).await;
             self.cursor = sequence;
             attempt = 1;
         }
     }
 
-    async fn send(&self, event: Option<String>, attempt: u32) -> bool {
+    fn discard(&self, sequence: i64, status: Option<StatusCode>) {
+        eprintln!(
+            "Event Grid: skipping event {sequence} for {}/{} ({})",
+            self.topic,
+            self.name,
+            status.map_or_else(|| "transport error".into(), |s| s.to_string())
+        );
+    }
+
+    async fn send(&self, event: Option<String>, attempt: u32) -> Option<StatusCode> {
         let request = async {
             // Never resolve a hostname, use proxies or follow a redirect.
             let tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).await?;
@@ -199,7 +244,7 @@ impl Hook {
                 self.exchange(tcp, event, attempt).await
             }
         };
-        matches!(timeout(Duration::from_secs(5), request).await, Ok(Ok(true)))
+        timeout(Duration::from_secs(5), request).await.ok()?.ok()
     }
 
     async fn exchange(
@@ -207,7 +252,7 @@ impl Hook {
         stream: impl AsyncRead + AsyncWrite + Unpin,
         event: Option<String>,
         attempt: u32,
-    ) -> crate::Result<bool> {
+    ) -> crate::Result<StatusCode> {
         let mut challenge = String::new();
         let validation = event.is_none();
         let request = Request::builder()
@@ -253,21 +298,23 @@ impl Hook {
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let response = async {
             let res = sender.send_request(request).await?;
-            if !validation {
-                return Ok(res.status().is_success());
+            let status = res.status();
+            if !validation || !status.is_success() {
+                return Ok(status);
             }
-            if self.cloud {
+            let allowed = if self.cloud {
                 let origin = unique(res.headers(), "webhook-allowed-origin");
-                return Ok(res.status().is_success()
-                    && matches!(origin, Some(ORIGIN | "*"))
-                    && unique(res.headers(), "webhook-allowed-rate") == Some("*"));
+                matches!(origin, Some(ORIGIN | "*"))
+                    && unique(res.headers(), "webhook-allowed-rate") == Some("*")
+            } else {
+                let bytes = to_bytes(Body::new(res.into_body()), 8192).await?;
+                let answer: Value = serde_json::from_slice(&bytes)?;
+                status == StatusCode::OK && answer["validationResponse"] == challenge
+            };
+            if !allowed {
+                return Err("webhook validation refused".into());
             }
-            if res.status() != 200 {
-                return Ok(false);
-            }
-            let bytes = to_bytes(Body::new(res.into_body()), 8192).await?;
-            let answer: Value = serde_json::from_slice(&bytes)?;
-            Ok(answer["validationResponse"] == challenge)
+            Ok(status)
         };
         tokio::pin!(response);
         tokio::select! {

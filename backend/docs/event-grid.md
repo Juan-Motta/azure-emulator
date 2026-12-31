@@ -78,8 +78,21 @@ Return 2xx to acknowledge a notification. Headers include `aeg-event-type: Notif
 
 - **Loopback only:** use `http://127.0.0.1:PORT/path` for development or HTTPS with `--event-grid-webhook-ca ca.pem` on every start. The receiver certificate must cover 127.0.0.1. No DNS, proxy, redirects, user info or fragments. Endpoint URLs are stored in SQLite; do not embed secrets.
 - **Provisioning:** up to 64 subscriptions per database. Names are case-insensitive, 3–64 ASCII letters, digits or hyphens, unique within a topic. Reapplying the same endpoint keeps its cursor. Changing it is rejected. Omitting the file does not unsubscribe. Use `--ephemeral` for disposable receivers.
-- **Recovery:** each subscription has an independent cursor. A failure leaves its event pending; other subscriptions can proceed. The local worker times out after five seconds, waits two seconds, then revalidates and retries. Restarting revalidates and resumes from the last acknowledged event. A crash between receipt and cursor commit can duplicate delivery; make receivers idempotent.
-- **Scope:** one emulator process per data directory, all events on the topic, same schema for input and output. No filter rules, webhook management API, dead-lettering or Azure retry schedule. A permanently failing event holds up later events for that subscription.
+- **Validation:** consent expires five seconds after validation. Before the next notification the worker revalidates expired consent, including after idle time. Transport failures and restarts invalidate consent immediately. Failed handshakes pause delivery without consuming notification attempts; validation retries after 1, 2, 4, 8, 16 and then 30 seconds. A short lease reduces but cannot eliminate HTTP port reuse risk; prefer HTTPS with a dedicated test CA.
+- **Scope:** one emulator process per data directory, all events on the topic, same schema for input and output. No filter rules, webhook management API or dead-lettering.
+
+### Delivery and recovery
+
+Each subscription tracks its own last **processed** sequence. Publication does not wait for receivers. The local retry policy follows [Azure's non-retryable webhook statuses](https://learn.microsoft.com/en-us/azure/event-grid/delivery-and-retry) with shorter development timings:
+
+| Outcome | Action |
+| --- | --- |
+| HTTP 2xx | Acknowledge and advance the cursor. |
+| HTTP 400, 401, 403 or 413 | Log and skip this notification immediately for this subscription. |
+| Other response, transport error or five-second timeout | Retry after 1, 2 and 4 seconds, subject to validation. After four failed notification attempts in this run, log and skip. |
+| SQLite read or cursor write error | Retry only the failed database operation with increasing waits capped at 30 seconds. Other workers remain active. |
+
+Skipped events remain in the topic history but are not automatically delivered again once the cursor advances. A failed cursor write does not trigger a second HTTP request in the running process. A crash before the cursor commits can still cause a duplicate after restart; make receivers idempotent.
 
 To inspect local progress without exposing URLs:
 
@@ -116,6 +129,12 @@ venv/bin/python -B "$backend/tests/event_grid/webhooks.py" "$backend/target/debu
 ```
 
 The runtime check reads back the SDK payloads from SQLite for both schemas. It also checks restart, idempotent setup, conflicting definitions, topic isolation, concurrent batches and rejected requests.
+
+## Phase 3 closure · macOS ARM64
+
+Both schemas reached a local HTTPS receiver from all three SDKs. The webhook suite also checks cursor failures, port reuse, permanent rejections, retry delays and recovery after restart.
+
+Local debug comparison: one warm-up and five timed batches of 100 events each, with three HTTP subscriptions. Median time from HTTPS publication start to the last receiver was 235.64 ms on `20c75a8` and 200.84 ms after the changes. All 1,800 deliveries per build were checked for order and cursor progress. These timings include the local Python receiver and are not a performance guarantee.
 
 ## Phase 2 closure · macOS ARM64
 
