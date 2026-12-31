@@ -4,6 +4,7 @@ mod blob;
 mod config_tls;
 mod cosmos;
 mod deployment;
+mod event_grid;
 mod identity;
 mod portal;
 mod queue;
@@ -82,7 +83,7 @@ enum Output {
 }
 
 #[derive(clap::Args)]
-#[command(group(clap::ArgGroup::new("https").args(["app_config_port", "vault_port", "cosmos_port", "identity_port"]).multiple(true)))]
+#[command(group(clap::ArgGroup::new("https").args(["app_config_port", "vault_port", "cosmos_port", "event_grid_port", "identity_port"]).multiple(true)))]
 struct Start {
     /// Container only: listen on all IPv4 interfaces for Storage and portal; publish ports to 127.0.0.1
     #[arg(long)]
@@ -138,6 +139,12 @@ struct Start {
     /// Serve Cosmos DB for NoSQL over HTTPS Gateway (0 selects an available port)
     #[arg(long, requires_all = ["tls_cert", "tls_key"])]
     cosmos_port: Option<u16>,
+    /// Serve Event Grid custom topics over HTTPS (0 selects an available port)
+    #[arg(long, requires_all = ["tls_cert", "tls_key"])]
+    event_grid_port: Option<u16>,
+    /// Create missing Event Grid topics from a local JSON file
+    #[arg(long, requires = "event_grid_port", value_name = "FILE")]
+    event_grid_topics: Option<PathBuf>,
     /// Issue local application tokens over HTTPS (0 selects an available port)
     #[arg(long, requires_all = ["tls_cert", "tls_key"])]
     identity_port: Option<u16>,
@@ -350,6 +357,7 @@ async fn start_server(
     let config = bind(Ipv4Addr::LOCALHOST, start.app_config_port).await?;
     let vault = bind(Ipv4Addr::LOCALHOST, start.vault_port).await?;
     let cosmos = bind(Ipv4Addr::LOCALHOST, start.cosmos_port).await?;
+    let grid = bind(Ipv4Addr::LOCALHOST, start.event_grid_port).await?;
     let authority = bind(Ipv4Addr::LOCALHOST, start.identity_port).await?;
     let db = match plan {
         Some(plan) => {
@@ -367,6 +375,9 @@ async fn start_server(
     }
     if cosmos.is_some() {
         cosmos::init(&db).await?;
+    }
+    if grid.is_some() {
+        event_grid::init(&db, start.event_grid_topics.as_deref()).await?;
     }
     let broker = if bus.is_some() {
         Some(
@@ -420,6 +431,7 @@ async fn start_server(
         ("appConfig", "https", config.as_ref()),
         ("vault", "https", vault.as_ref()),
         ("cosmos", "https", cosmos.as_ref()),
+        ("eventGrid", "https", grid.as_ref()),
         (
             "identity",
             "https",
@@ -477,6 +489,7 @@ async fn start_server(
                 host,
                 verifier.clone()
             )),
+            serve_https(grid, tls.clone(), db.clone(), event_grid::router),
             serve_https(cosmos, tls.clone(), db.clone(), cosmos::router),
             async move {
                 if let (Some((listener, app)), Some(tls)) = (identity, tls) {

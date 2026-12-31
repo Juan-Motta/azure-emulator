@@ -1,6 +1,6 @@
 # azemu
 
-A development-only Azure emulator for small block blobs, queues, tables, App Configuration key-values and Key Vault secrets, plus Cosmos DB for NoSQL and persistent Service Bus queues. Blob starts by default; opt into Queue and Table individually or use `--portal` for all three.
+A development-only Azure emulator for small block blobs, queues, tables, App Configuration key-values and Key Vault secrets, plus Cosmos DB for NoSQL and persistent Service Bus queues. Event Grid Basic supports custom topics and local publication. Blob starts by default; opt into Queue and Table individually or use `--portal` for all three.
 
 ## First run
 
@@ -27,6 +27,7 @@ Open the fourth URL. Look for `documents/hello.txt` in Blob Storage, two message
 - [v0.7 integrated validation](docs/v0.7.md) · three SDK stacks, real JWT expiry, concurrent access and mixed-service recovery
 - [Service Bus](docs/service-bus.md) · persistent AMQP queues, topics, subscriptions, renewable locks, TTL and dead-letter subqueues tested with three SDKs
 - [v0.6 integrated validation](docs/v0.6.md) · Service Bus SDKs, concurrent publishers, lock expiry and seven-service restart
+- [Event Grid Basic](docs/event-grid.md) · optional HTTPS custom topics, both event schemas and SQLite persistence
 - [Cosmos DB for NoSQL](docs/cosmos.md) · optional HTTPS Gateway for databases, containers, document CRUD, basic SQL queries and an optional [visual explorer](../frontend/README.md#try-cosmos-db-for-nosql)
 - [v0.5 integrated validation](docs/v0.5.md) · Cosmos SDKs, concurrent writes, restart and resource measurements
 - [v0.4 integrated validation](docs/v0.4.md) · configuration, Storage and portal

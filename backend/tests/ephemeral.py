@@ -308,14 +308,14 @@ echo '{"resources":[]}'
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         flags = [item for name in ("service-bus", "service-bus-admin", "app-config", "vault",
-                                    "cosmos", "identity") for item in ("--" + name + "-port", "0")]
+                                    "cosmos", "identity", "event-grid") for item in ("--" + name + "-port", "0")]
         with self.server("--ephemeral", "--output", "json", "--portal", "--port", str(port),
                          "--tls-cert", "server.pem", "--tls-key", "server.key", *flags) as line:
             urls = json.loads(line)
             self.assertEqual(urls["blob"], f"http://127.0.0.1:{port}/devstoreaccount1")
             schemes = dict(blob="http", queue="http", table="http", portal="http", serviceBus="sb",
                            serviceBusAdmin="http", appConfig="https", vault="https", cosmos="https",
-                           identity="https")
+                           identity="https", eventGrid="https")
             self.assertEqual(set(urls), set(schemes))
             for key, scheme in schemes.items():
                 url = urlsplit(urls[key])
