@@ -36,6 +36,7 @@ attempts = Queue()
 replacement = Event()
 challenged = Event()
 resume_read = Event()
+disconnected = Event()
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -73,6 +74,13 @@ class Receiver(BaseHTTPRequestHandler):
             if self.path == "/reused" and replacement.is_set():
                 challenged.set()
                 code = "not-the-code"
+            if self.path in ("/drop", "/recover") and disconnected.is_set():
+                if self.path == "/recover":
+                    disconnected.clear()
+                    attempts.put("denied")
+                self.send_response(503)
+                self.end_headers()
+                return
             if self.path == "/wrong":
                 code = "not-the-code"
                 wrong_code.set()
@@ -97,7 +105,15 @@ class Receiver(BaseHTTPRequestHandler):
             self.end_headers()
             failed.set()
             return
-        received.put((self.path, body))
+        if self.path == "/recover":
+            attempts.put((body[0]["id"], self.headers["aeg-delivery-count"]))
+        else:
+            received.put((self.path, body))
+        if (self.path in ("/drop", "/recover") and body[0]["id"] == "one"
+                and self.headers["aeg-delivery-count"] == "1"):
+            disconnected.set()
+            self.close_connection = True
+            return
         if self.path == "/reader":
             assert resume_read.wait(5)
         self.send_response(400 if self.path == "/reject" else 204)
@@ -272,6 +288,70 @@ def read_failure():
             wait_for_ack("reader", 2, "read")
 
 
+def disconnected_receiver():
+    with receiver(False) as url:
+        hooks = [dict(name=n, endpoint=url+"/"+n, deadLetterContainer="documents")
+                 for n in ("drop", "healthy")]
+        path.write_text(json.dumps([dict(grid, subscriptions=hooks)]))
+        with start(*config, *template, "--data-dir", "drop") as conn, closing(sqlite3.connect("drop/blob.sqlite")) as db:
+            publish(conn, [order, dict(order, id="next")])
+            messages = [received.get(timeout=5) for _ in range(3)]
+            assert [b[0]["id"] for name, b in messages if name == "/healthy"] == ["one", "next"]
+            assert [b[0]["id"] for name, b in messages if name == "/drop"] == ["one"]
+            wait_for_ack("healthy", 2, "drop")
+            for _ in range(240):
+                if db.execute("SELECT cursor FROM event_grid_subscriptions WHERE name='drop'").fetchone() == (1,):
+                    break
+                time.sleep(.05)
+            rows = db.execute("SELECT data FROM blobs WHERE container='documents'").fetchall()
+            assert len(rows) == 1 and received.empty(), "disconnected delivery did not reach DLQ"
+            event = json.loads(rows[0][0])[0]
+            assert event["id"] == "one" and event["deliveryAttempts"] == 1
+            disconnected.clear()
+            dest, batch = received.get(timeout=6)
+            assert dest == "/drop" and batch[0]["id"] == "next"
+            wait_for_ack("drop", 2, "drop")
+
+
+def transient_disconnect():
+    with receiver(False) as url:
+        hook = dict(name="recover", endpoint=url+"/recover", deadLetterContainer="documents",
+                    filter=dict(includedEventTypes=["Created"]))
+        path.write_text(json.dumps([dict(grid, subscriptions=[hook])]))
+        with start(*config, *template, "--data-dir", "recover") as conn:
+            publish(conn, [order, dict(order, id="skip", eventType="Deleted"), dict(order, id="two")])
+            observed = [attempts.get(timeout=7) for _ in range(4)]
+            assert observed == [("one", "1"), "denied", ("one", "2"), ("two", "1")]
+            wait_for_ack("recover", 3, "recover")
+            with closing(sqlite3.connect("recover/blob.sqlite")) as db:
+                assert db.execute("SELECT count(*) FROM blobs").fetchone() == (0,)
+
+
+def filtered_batch():
+    with receiver(False) as url:
+        hooks = [dict(name=n, endpoint=url+"/"+n, filter=dict(includedEventTypes=["Created"]))
+                 for n in ("east", "west")]
+        path.write_text(json.dumps([dict(grid, subscriptions=hooks)]))
+        with start(*config, "--data-dir", "batch") as conn, closing(sqlite3.connect("batch/blob.sqlite")) as db:
+            db.executescript("""
+                CREATE TABLE checkpoints(seq INTEGER);
+                CREATE TRIGGER count_updates AFTER UPDATE OF cursor ON event_grid_subscriptions
+                    BEGIN INSERT INTO checkpoints VALUES(NEW.cursor); END;
+            """)
+            events = [dict(order, id=str(i), eventType="Deleted", data="x"*800) for i in range(1000)]
+            for i in (63, 64, 514):
+                events[i]["eventType"] = "Created"
+            started = time.monotonic()
+            publish(conn, events)
+            messages = [received.get(timeout=8) for _ in range(6)]
+            for name in ("east", "west"):
+                wait_for_ack(name, 1000, "batch")
+                assert [b[0]["id"] for n, b in messages if n == "/"+name] == ["63", "64", "514"]
+            writes = db.execute("SELECT count(*) FROM checkpoints").fetchone()[0]
+            print(f"Filtered batch: {writes} checkpoints, {time.monotonic()-started:.3f}s")
+            assert writes < 100 and received.empty(), writes
+
+
 def retry_policy():
     with receiver(False) as url:
         path.write_text(json.dumps([dict(grid, subscriptions=[
@@ -319,6 +399,9 @@ with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
     grid = dict(name="orders", key="orders-key", schema="EventGrid")
     path = Path("topics.json")
     legacy_subscription()
+    disconnected_receiver()
+    transient_disconnect()
+    filtered_batch()
     filters_and_dead_letters()
     checkpoint_failure()
     read_failure()

@@ -78,7 +78,7 @@ Return 2xx to acknowledge a notification. Headers include `aeg-event-type: Notif
 
 - **Loopback only:** use `http://127.0.0.1:PORT/path` for development or HTTPS with `--event-grid-webhook-ca ca.pem` on every start. The receiver certificate must cover 127.0.0.1. No DNS, proxy, redirects, user info or fragments. Endpoint URLs are stored in SQLite; do not embed secrets.
 - **Provisioning:** up to 64 subscriptions per database. Names are case-insensitive, 3–64 ASCII letters, digits or hyphens, unique within a topic. Reapplying the same endpoint, filter and dead-letter container keeps the cursor. Use a new subscription name for a different definition. Omitting the file does not unsubscribe. Use `--ephemeral` for disposable receivers.
-- **Validation:** consent expires five seconds after validation. Before the next notification the worker revalidates expired consent, including after idle time. Transport failures and restarts invalidate consent immediately. Failed handshakes pause delivery without consuming notification attempts; validation retries after 1, 2, 4, 8, 16 and then 30 seconds. A short lease reduces but cannot eliminate HTTP port reuse risk; prefer HTTPS with a dedicated test CA.
+- **Validation:** consent expires five seconds after validation. Before the next notification the worker revalidates expired consent, including after idle time. Transport failures and restarts invalidate consent immediately. Before the first attempt for each event, failed handshakes pause delivery and retry after 1, 2, 4, 8, 16 and then 30 seconds. Once delivery starts, the retry budget below applies. A short lease reduces but cannot eliminate HTTP port reuse risk; prefer HTTPS with a dedicated test CA.
 - **Scope:** one emulator process per data directory, same schema for input and output. No webhook management API.
 
 ### Filters and dead letters
@@ -109,6 +109,9 @@ to the start command from `backend/`. The publish example above matches.
   subject cannot match a nonempty prefix or suffix. No wildcards within strings
   or advanced data filters. A mismatch advances only this cursor, without a
   notification or dead letter. The initial webhook handshake still runs.
+  Filtered subscriptions scan up to 64 routing records at a time. Consecutive
+  misses share one checkpoint within each batch. Only matches load a delivery
+  body, in order, after releasing the database connection used for the scan.
 - `deadLetterContainer` is a local name, not an ARM resource ID. On terminal
   notification failure, open Blob Storage in the portal or use the Blob API to
   read `<topic>/<subscription>/<sequence>-<uuid>.json` in that container.
@@ -130,8 +133,13 @@ Each subscription tracks its own last **processed** sequence. Publication does n
 | --- | --- |
 | HTTP 2xx | Acknowledge and advance the cursor. |
 | HTTP 400, 401, 403 or 413 | Dead-letter immediately, or log and skip. |
-| Other response, transport error or five-second timeout | Retry after 1, 2 and 4 seconds, subject to validation. After four failed notification attempts in this run, dead-letter or log and skip. |
+| Other response, transport error or five-second timeout | Retry after 1, 2 and 4 seconds. A failed revalidation uses that retry slot without sending the payload. On exhaustion, dead-letter or log and skip. |
 | SQLite read or cursor write error | Retry only the failed database operation with increasing waits capped at 30 seconds. Other workers remain active. |
+
+`deliveryAttempts` counts actual notification attempts, not handshakes. For
+example, if the first connection drops and all three revalidations fail, the
+dead letter records one attempt. The next event still requires consent. Another
+subscription can continue while this one waits.
 
 Skipped events remain in the topic history but are not automatically delivered again once the cursor advances. A failed cursor write does not trigger a second HTTP request in the running process. A crash before the cursor commits can still cause a duplicate after restart; make receivers idempotent.
 
@@ -170,6 +178,20 @@ venv/bin/python -B "$backend/tests/event_grid/webhooks.py" "$backend/target/debu
 ```
 
 The runtime check reads back the SDK payloads from SQLite for both schemas. It also checks restart, idempotent setup, conflicting definitions, topic isolation, concurrent batches and rejected requests.
+
+## Phase 4 closure · macOS ARM64
+
+The webhook test covers a dropped connection, refused revalidation, a healthy
+subscriber on the same topic, one dead letter, then recovery without replay.
+It also checks ordered matches across scan boundaries and counts cursor writes
+using a test-only SQLite trigger.
+
+Local debug comparison against `01f7854`: three alternating runs with 1,000
+events, two filtered subscriptions and three matches each. Both builds delivered
+all six notifications in order. Cursor updates fell from 2,000 to 40. Median
+time from publication through both final checkpoints was 1.192 s before and
+0.101 s after. Timings include the Python receiver, trigger and polling; the
+regression checks writes and order rather than machine-dependent speed.
 
 ## Phase 3 closure · macOS ARM64
 

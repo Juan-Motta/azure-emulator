@@ -2,10 +2,10 @@
 use crate::config_tls::unique;
 use crate::{blob, store};
 use axum::{
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, Uri},
 };
-use futures_util::future::join_all;
+use futures_util::{TryStreamExt, future::join_all};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
@@ -230,69 +230,122 @@ impl Hook {
         Instant::now()
     }
 
+    // Read only routing attributes. Drop the stream before any HTTP or checkpoint work:
+    // the pool has one connection shared with publishers and other subscriptions.
+    async fn scan(&self, db: &SqlitePool) -> sqlx::Result<Vec<(i64, bool)>> {
+        let mut rows = sqlx::query_as::<_, (i64, String, Option<String>)>(
+            "SELECT sequence, json_extract(body, ?), json_extract(body, '$.subject')
+             FROM event_grid_events WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 64",
+        )
+        .bind(if self.cloud { "$.type" } else { "$.eventType" })
+        .bind(&self.topic)
+        .bind(self.cursor)
+        .fetch(db);
+        let mut batch = Vec::new();
+        while let Some((sequence, kind, subject)) = rows.try_next().await? {
+            let matched = self
+                .filter
+                .matches(&kind, subject.as_deref().unwrap_or_default());
+            // Collapse each contiguous run of misses, never crossing a pending match.
+            if !matched && let Some((last, false)) = batch.last_mut() {
+                *last = sequence;
+            } else {
+                batch.push((sequence, matched));
+            }
+        }
+        Ok(batch)
+    }
+
+    async fn read(
+        &self,
+        db: &SqlitePool,
+        topic_id: &str,
+        sequence: Option<i64>,
+    ) -> sqlx::Result<Option<(i64, String)>> {
+        sqlx::query_as(
+            "SELECT sequence, CASE WHEN ? THEN body ELSE
+                json_array(json_insert(body, '$.topic', ?, '$.metadataVersion', '1', '$.dataVersion', ''))
+             END FROM event_grid_events WHERE sequence=COALESCE(?, (
+                SELECT sequence FROM event_grid_events WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 1
+             ))",
+        ).bind(self.cloud).bind(topic_id).bind(sequence).bind(&self.topic).bind(self.cursor)
+        .fetch_optional(db).await
+    }
+
     async fn run(mut self, db: &SqlitePool, mut changes: watch::Receiver<()>) {
         let topic_id = self.topic_id();
         let mut validated = Some(self.validate().await);
         let filtered = self.filter != Filter::default();
-        let mut attempt = 1;
         loop {
-            let next: Option<(i64, String, Option<String>, Option<String>)> = retry_sql(async || {
-                sqlx::query_as(
-                    "SELECT sequence, CASE WHEN ? THEN body ELSE
-                         json_array(json_insert(body, '$.topic', ?, '$.metadataVersion', '1', '$.dataVersion', ''))
-                     END, CASE WHEN ? THEN json_extract(body, ?) END,
-                     CASE WHEN ? THEN json_extract(body, '$.subject') END
-                     FROM event_grid_events
-                     WHERE topic=? AND sequence>? ORDER BY sequence LIMIT 1",
-                )
-                .bind(self.cloud)
-                .bind(&topic_id)
-                .bind(filtered)
-                .bind(if self.cloud { "$.type" } else { "$.eventType" })
-                .bind(filtered)
-                .bind(&self.topic)
-                .bind(self.cursor)
-                .fetch_optional(db)
-                .await
-            }).await;
-            let Some((sequence, body, kind, subject)) = next else {
-                // A publisher can disconnect between SQLite commit and notification.
-                if matches!(
-                    timeout(Duration::from_secs(30), changes.changed()).await,
-                    Ok(Err(_))
-                ) {
-                    return;
-                }
-                continue;
-            };
-            if filtered
-                && !self.filter.matches(
-                    kind.as_deref().unwrap_or_default(),
-                    subject.as_deref().unwrap_or_default(),
-                )
-            {
-                self.advance(db, sequence).await;
-                continue;
-            }
-            if validated.is_none_or(|at| at.elapsed() >= VALIDATION_TTL) {
-                validated = Some(self.validate().await);
-            }
-            let status = self.send(Some(body), attempt).await;
-            if status.is_none() {
-                validated = None;
-            }
-            match status.map(|s| s.as_u16()) {
-                Some(200..=299) => self.advance(db, sequence).await,
-                Some(400 | 401 | 403 | 413) => self.failed(db, sequence, attempt, status).await,
-                _ if attempt >= MAX_ATTEMPTS => self.failed(db, sequence, attempt, status).await,
-                _ => {
-                    sleep(Duration::from_secs(1 << (attempt - 1))).await;
-                    attempt += 1;
+            if filtered {
+                let batch = retry_sql(async || self.scan(db).await).await;
+                if !batch.is_empty() {
+                    for (sequence, matched) in batch {
+                        if !matched {
+                            self.advance(db, sequence).await;
+                            continue;
+                        }
+                        let (_, body) = retry_sql(async || {
+                            self.read(db, &topic_id, Some(sequence))
+                                .await?
+                                .ok_or(sqlx::Error::RowNotFound)
+                        })
+                        .await;
+                        self.notify(db, sequence, body, &mut validated).await;
+                    }
                     continue;
                 }
+            } else if let Some((sequence, body)) =
+                retry_sql(async || self.read(db, &topic_id, None).await).await
+            {
+                self.notify(db, sequence, body, &mut validated).await;
+                continue;
             }
-            attempt = 1;
+            // A publisher can disconnect between SQLite commit and notification.
+            if matches!(
+                timeout(Duration::from_secs(30), changes.changed()).await,
+                Ok(Err(_))
+            ) {
+                return;
+            }
         }
+    }
+
+    async fn notify(
+        &mut self,
+        db: &SqlitePool,
+        sequence: i64,
+        body: String,
+        validated: &mut Option<Instant>,
+    ) {
+        if validated.is_none_or(|at| at.elapsed() >= VALIDATION_TTL) {
+            *validated = Some(self.validate().await);
+        }
+        let body = Bytes::from(body);
+        let mut attempts = 0;
+        let mut status = None;
+        for slot in 0..MAX_ATTEMPTS {
+            if slot > 0 {
+                sleep(Duration::from_secs(1 << (slot - 1))).await;
+                // Revalidation consumes a retry slot, never a notification count.
+                if validated.is_none_or(|at| at.elapsed() >= VALIDATION_TTL) {
+                    if !self.send(None, 0).await.is_some_and(|s| s.is_success()) {
+                        *validated = None;
+                        continue;
+                    }
+                    *validated = Some(Instant::now());
+                }
+            }
+            attempts += 1;
+            status = self.send(Some(body.clone()), attempts).await;
+            match status.map(|s| s.as_u16()) {
+                Some(200..=299) => return self.advance(db, sequence).await,
+                Some(400 | 401 | 403 | 413) => break,
+                None => *validated = None,
+                _ => (),
+            }
+        }
+        self.failed(db, sequence, attempts, status).await;
     }
 
     async fn advance(&mut self, db: &SqlitePool, sequence: i64) {
@@ -405,7 +458,7 @@ impl Hook {
         );
     }
 
-    async fn send(&self, event: Option<String>, attempt: u32) -> Option<StatusCode> {
+    async fn send(&self, event: Option<Bytes>, attempt: u32) -> Option<StatusCode> {
         let request = async {
             // Never resolve a hostname, use proxies or follow a redirect.
             let tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).await?;
@@ -424,7 +477,7 @@ impl Hook {
     async fn exchange(
         &self,
         stream: impl AsyncRead + AsyncWrite + Unpin,
-        event: Option<String>,
+        event: Option<Bytes>,
         attempt: u32,
     ) -> crate::Result<StatusCode> {
         let mut challenge = String::new();
